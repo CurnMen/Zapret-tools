@@ -475,7 +475,7 @@
     <div id="runningBar" class="status-row">
       <div class="status">
         <span class="meta-label">Процесс</span>
-        <span class="status-value" id="runningStatus">Проверка winws.exe</span>
+        <span class="status-value" id="runningStatus">Проверка ядра zapret</span>
       </div>
       <button id="btnOpenRunning" class="btn btn-secondary" type="button">
         <svg class="icon"><use href="#i-folder-open"></use></svg>
@@ -636,6 +636,13 @@
               <span id="updateZapretLabel">Обновить Zapret</span>
             </button>
             <p class="tool-hint">Перенесет ваши списки в новую версию</p>
+            <button id="reinstallServiceBtn" class="btn btn-secondary btn-block" type="button"
+                    title="Восстановить стратегию из реестра на активной версии и проверить обход">
+              <span class="spinner btn-spinner" id="reinstallServiceSpinner" hidden></span>
+              <svg class="icon"><use href="#i-rotate"></use></svg>
+              <span id="reinstallServiceLabel">Переустановить службу и проверить</span>
+            </button>
+            <p class="tool-hint">Стратегия берётся из реестра; если её нет в новой версии — установка отменяется</p>
           </div>
         </aside>
 

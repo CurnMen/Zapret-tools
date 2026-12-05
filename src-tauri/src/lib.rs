@@ -1541,6 +1541,67 @@ fn get_game_filter_config(version_path: String) -> (bool, String, String, String
     read_game_filter_config(&version_path)
 }
 
+/// Режимы YouTube WS из `:youtube_ws_status` сборки 2.x.
+const YOUTUBE_WS_MODES: [&str; 4] = ["disabled", "ws-fake", "ws-disorder", "ws-disorder2"];
+
+/// Режим по умолчанию: service.bat создаёт файл именно с ним, если его нет.
+const YOUTUBE_WS_DEFAULT_MODE: &str = "ws-disorder";
+
+/// Читает `utils/youtube_ws.enabled` (`mode=ws-disorder`).
+///
+/// Файла нет — YouTube WS включён с режимом по умолчанию: `:youtube_ws_status`
+/// сам сохраняет его при первом запуске, поэтому «нет файла» не значит «выключено».
+fn read_youtube_ws_mode(version_path: &str) -> String {
+    let flag_file = Path::new(version_path)
+        .join("utils")
+        .join("youtube_ws.enabled");
+    let Ok(content) = fs::read_to_string(&flag_file) else {
+        return YOUTUBE_WS_DEFAULT_MODE.to_string();
+    };
+
+    for line in content.lines() {
+        let Some((key, value)) = line.split_once('=') else {
+            continue;
+        };
+        if !key.trim().eq_ignore_ascii_case("mode") {
+            continue;
+        }
+        let value = value.trim().to_ascii_lowercase();
+        if YOUTUBE_WS_MODES.contains(&value.as_str()) {
+            return value;
+        }
+    }
+
+    YOUTUBE_WS_DEFAULT_MODE.to_string()
+}
+
+#[tauri::command]
+fn get_youtube_ws_mode(version_path: String) -> String {
+    read_youtube_ws_mode(&version_path)
+}
+
+/// Пишет режим в формате service.bat: `mode=<режим>`.
+/// Мусор не принимается — service.bat подставляет значение в аргументы winws2
+/// без проверок, и опечатка ломает запуск службы.
+#[tauri::command]
+fn set_youtube_ws_mode(version_path: String, mode: String) -> Result<(), String> {
+    let mode = mode.trim().to_ascii_lowercase();
+    if !YOUTUBE_WS_MODES.contains(&mode.as_str()) {
+        return Err(format!(
+            "Неизвестный режим YouTube WS: «{mode}». Допустимо: {}.",
+            YOUTUBE_WS_MODES.join(", ")
+        ));
+    }
+
+    let utils_dir = Path::new(&version_path).join("utils");
+    fs::create_dir_all(&utils_dir).map_err(|e| e.to_string())?;
+    fs::write(
+        utils_dir.join("youtube_ws.enabled"),
+        format!("mode={mode}\n"),
+    )
+    .map_err(|e| e.to_string())
+}
+
 /// Заглушка «выключенного» IPSet из service.bat.
 const IPSET_NONE_STUB: &str = "203.0.113.113/32";
 
@@ -5856,7 +5917,8 @@ pub fn run() {
             check_zapret_version, download_zapret, install_app_update, delete_version,
             create_start_menu_shortcut,
             read_external_file, toggle_game_filter, get_game_filter_status,
-            get_game_filter_config, set_ipset_state, get_ipset_state,
+            get_game_filter_config, get_youtube_ws_mode, set_youtube_ws_mode,
+            set_ipset_state, get_ipset_state,
             toggle_zapret_update_check, get_zapret_update_check_status, list_strategies, install_strategy,
             get_installed_strategy, reinstall_and_test,
             smart_parse_domains, clean_and_validate,
@@ -5919,6 +5981,32 @@ mod game_filter_tests {
                 "должен отклонить «{value}»"
             );
         }
+    }
+
+    #[test]
+    fn youtube_ws_defaults_to_ws_disorder_without_file() {
+        let dir = temp_version_dir("ytws-missing");
+        let path = dir.to_string_lossy().to_string();
+        // service.bat создаёт файл с этим режимом, поэтому «нет файла» = включено.
+        assert_eq!(read_youtube_ws_mode(&path), "ws-disorder");
+    }
+
+    #[test]
+    fn youtube_ws_roundtrip_and_validation() {
+        let dir = temp_version_dir("ytws-roundtrip");
+        let path = dir.to_string_lossy().to_string();
+        let flag_file = dir.join("utils").join("youtube_ws.enabled");
+
+        set_youtube_ws_mode(path.clone(), "ws-fake".to_string()).expect("set mode");
+        assert_eq!(fs::read_to_string(&flag_file).unwrap(), "mode=ws-fake\n");
+        assert_eq!(read_youtube_ws_mode(&path), "ws-fake");
+
+        // Мусор из чужих подстановок не должен уехать в аргументы winws2.
+        fs::write(&flag_file, "mode=%YoutubeWSActions%\n").unwrap();
+        assert_eq!(read_youtube_ws_mode(&path), "ws-disorder");
+
+        assert!(set_youtube_ws_mode(path.clone(), "off".to_string()).is_err());
+        assert_eq!(read_youtube_ws_mode(&path), "ws-disorder");
     }
 
     #[test]

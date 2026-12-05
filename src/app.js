@@ -498,6 +498,17 @@
     return !field || !field.hidden;
   }
 
+  // Game Filter и YouTube WS попадают в аргументы службы при её создании:
+  // в 2.0.0 они зашиты в ImagePath, поэтому перезапуск ничего не меняет.
+  // Предлагаем переустановку кнопкой прямо в тосте.
+  function offerServiceReinstall(message) {
+    showToast(message, 'success', {
+      actionLabel: 'Переустановить',
+      timeout: 12000,
+      onAction: () => reinstallServiceAndTest(),
+    });
+  }
+
   function updateGameFilterMode() {
     const mode = $id('gameFilterMode').value;
     $id('gameFilterTcpField').hidden = mode === 'udp';
@@ -549,7 +560,7 @@
     }
     try {
       await invoke('toggle_game_filter', gameFilterPayload());
-      if (toastMessage) showToast(toastMessage, 'success');
+      if (toastMessage) offerServiceReinstall(toastMessage);
       return true;
     } catch (e) {
       showToast('Не удалось сохранить Game Filter: ' + e, 'error');
@@ -585,18 +596,22 @@
       setGameFilterPortsVisible(!enabled);
       return;
     }
-    showToast('Game Filter ' + (enabled ? 'включён' : 'выключен') + '. Перезапустите службу.', 'success');
+    offerServiceReinstall(
+      'Game Filter ' + (enabled ? 'включён' : 'выключен') + '. Применится после переустановки службы.'
+    );
   };
 
   $id('gameFilterMode').onchange = async () => {
     updateGameFilterMode();
-    await saveGameFilterConfig();
+    await saveGameFilterConfig('Режим Game Filter сохранён. Применится после переустановки службы.');
   };
 
   ['gameFilterTcp', 'gameFilterUdp'].forEach(id => {
     // change срабатывает по Enter и по уходу из поля — сохраняем сразу,
     // чтобы значения не терялись при закрытии окна.
-    $id(id).addEventListener('change', () => { saveGameFilterConfig(); });
+    $id(id).addEventListener('change', () => {
+      saveGameFilterConfig('Порты Game Filter сохранены. Применится после переустановки службы.');
+    });
     $id(id).addEventListener('input', () => {
       $id(id).classList.toggle('is-invalid', !isValidPortRange($id(id).value.trim()));
     });
@@ -608,7 +623,7 @@
       showToast('Сначала включите Game Filter.', 'info');
       return;
     }
-    await saveGameFilterConfig('Настройки Game Filter сохранены. Перезапустите службу.');
+    await saveGameFilterConfig('Настройки Game Filter сохранены. Применится после переустановки службы.');
   };
 
   // ---- YouTube WS: профиль googlevideo из service.bat 2.x ------------------
@@ -628,7 +643,7 @@
     const mode = e.target.value;
     try {
       await invoke('set_youtube_ws_mode', { versionPath: state.activeVersion.path, mode });
-      showToast('YouTube WS: ' + mode + '. Переустановите службу, чтобы применить.', 'success');
+      offerServiceReinstall('YouTube WS: ' + mode + '. Применится после переустановки службы.');
     } catch (err) {
       showToast('Не удалось сохранить YouTube WS: ' + err, 'error');
       await syncYoutubeWsMode();

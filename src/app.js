@@ -411,6 +411,7 @@
       await persistConfig();
 
       await syncGameFilterUi();
+      await syncYoutubeWsMode();
       await syncIpsetState();
       await syncZapretUpdates();
 
@@ -608,6 +609,30 @@
       return;
     }
     await saveGameFilterConfig('Настройки Game Filter сохранены. Перезапустите службу.');
+  };
+
+  // ---- YouTube WS: профиль googlevideo из service.bat 2.x ------------------
+  async function syncYoutubeWsMode() {
+    const select = $id('youtubeWsMode');
+    if (!state.activeVersion) {
+      select.disabled = true;
+      return;
+    }
+    select.disabled = false;
+    // Rust отвечает строкой режима; файла нет — вернётся ws-disorder.
+    select.value = await invoke('get_youtube_ws_mode', { versionPath: state.activeVersion.path });
+  }
+
+  $id('youtubeWsMode').onchange = async (e) => {
+    if (!state.activeVersion) return;
+    const mode = e.target.value;
+    try {
+      await invoke('set_youtube_ws_mode', { versionPath: state.activeVersion.path, mode });
+      showToast('YouTube WS: ' + mode + '. Переустановите службу, чтобы применить.', 'success');
+    } catch (err) {
+      showToast('Не удалось сохранить YouTube WS: ' + err, 'error');
+      await syncYoutubeWsMode();
+    }
   };
 
   // ---- IPSet: три состояния service.bat -----------------------------------

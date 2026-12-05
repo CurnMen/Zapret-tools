@@ -257,7 +257,7 @@
     // выполняем в фоне, не блокируя интерфейс.
     scanVersions(config.active_version).then(async () => {
       state.runningWinwsPath = await invoke('find_running_winws');
-      if (state.runningWinwsPath && state.runningWinwsPath.toLowerCase().includes('\\bin\\winws.exe')) {
+      if (state.runningWinwsPath && /\\bin\\winws2?\\.exe$/i.test(state.runningWinwsPath)) {
         let rootDir = state.runningWinwsPath.substring(0, state.runningWinwsPath.lastIndexOf('\\'));
         rootDir = rootDir.substring(0, rootDir.lastIndexOf('\\'));
         const runningVersion = state.versions.find(v => v.path.toLowerCase() === rootDir.toLowerCase());
@@ -271,10 +271,12 @@
       }
 
       if (state.runningWinwsPath) {
-        $id('runningStatus').innerHTML = '<span class="status-dot on"></span>winws.exe запущен';
+        $id('runningStatus').innerHTML = '<span class="status-dot on"></span>ядро zapret запущено';
       } else {
-        $id('runningStatus').innerHTML = '<span class="status-dot"></span>winws.exe не запущен';
+        $id('runningStatus').innerHTML = '<span class="status-dot"></span>ядро zapret не запущено';
       }
+
+      scheduleZapretUpdateCheck();
     }).catch(e => showToast('Ошибка инициализации: ' + e, 'error'));
   })();
 
@@ -316,7 +318,11 @@
         'Сервер не отвечает'
       );
       if (update && update.version) {
-        showToast(`Доступна новая версия Zapret Tools ${update.version}.`, 'info', { timeout: 9000 });
+        showToast(`Доступна новая версия Zapret Tools ${update.version}.`, 'info', {
+          timeout: 60000,
+          actionLabel: 'Установить',
+          onAction: () => installAppUpdate(update.version),
+        });
       } else if (!silent) {
         showToast('У вас последняя версия программы.', 'success');
       }
@@ -345,14 +351,30 @@
 
   // Через 2 секунды после старта или включения тумблера: интерфейс успевает
   // отрисоваться. Выключение тумблера до этого момента отменяет проверку.
-  function scheduleAppUpdateCheck() {
+  // Проверка после старта и дальше раз в 6 часов: одного раза мало — если
+  // в момент запуска сети не было, релиз так и оставался незамеченным.
+  const APP_UPDATE_INTERVAL_MS = 6 * 60 * 60 * 1000;
+
+  function scheduleAppUpdateCheck(delay = 2000) {
     clearTimeout(appUpdateTimer);
     appUpdateTimer = null;
     if (!state.autoCheckUpdates) return;
-    appUpdateTimer = setTimeout(() => {
+    appUpdateTimer = setTimeout(async () => {
       appUpdateTimer = null;
-      runAppUpdateCheck({ silent: true });
-    }, 2000);
+      await runAppUpdateCheck({ silent: true });
+      if (state.autoCheckUpdates) scheduleAppUpdateCheck(APP_UPDATE_INTERVAL_MS);
+    }, delay);
+  }
+
+  // Установка через Rust-команду: плагин скачает подписанный установщик, поставит
+  // его и перезапустит приложение.
+  async function installAppUpdate(version) {
+    showToast(`Устанавливаю Zapret Tools ${version}. Приложение перезапустится.`, 'info', { timeout: 60000 });
+    try {
+      await invoke('install_app_update');
+    } catch (err) {
+      showToast('Не удалось установить обновление: ' + String(err && err.message ? err.message : err), 'error', { timeout: 12000 });
+    }
   }
 
   $id('connectRootBtn').onclick = async () => {
@@ -405,12 +427,12 @@
   async function checkRunning() {
     state.runningWinwsPath = await invoke('find_running_winws');
     if (state.runningWinwsPath) {
-      $id('runningStatus').innerHTML = '<span class="status-dot on"></span>winws.exe запущен';
+      $id('runningStatus').innerHTML = '<span class="status-dot on"></span>ядро zapret запущено';
       if (state.activeVersion && state.runningWinwsPath.toLowerCase().includes(state.activeVersion.name.toLowerCase())) {
         $id('activeVersionText').textContent = state.activeVersion.name + ' · запущена';
       }
     } else {
-      $id('runningStatus').innerHTML = '<span class="status-dot"></span>winws.exe не запущен';
+      $id('runningStatus').innerHTML = '<span class="status-dot"></span>ядро zapret не запущено';
       if (state.activeVersion) $id('activeVersionText').textContent = state.activeVersion.name;
     }
   }
@@ -420,7 +442,7 @@
     invoke('open_folder', { path: state.rootPath }).catch((e) => showToast(String(e), 'error'));
   };
   $id('btnOpenRunning').onclick = () => {
-    if (state.runningWinwsPath && /[\\/]winws\.exe$/i.test(state.runningWinwsPath)) {
+    if (state.runningWinwsPath && /[\\/]winws2?\.exe$/i.test(state.runningWinwsPath)) {
       let dir = state.runningWinwsPath.replace(/[\\/][^\\/]+$/, '');
       if (/[\\/]bin$/i.test(dir)) dir = dir.replace(/[\\/]bin$/i, '');
       invoke('open_folder', { path: dir }).catch((e) => showToast(String(e), 'error'));
@@ -1089,7 +1111,7 @@
       const active = state.activeVersion?.name === v.name;
       const meta = [
         v.has_service ? 'service.bat' : null,
-        v.has_winws ? 'winws.exe' : null,
+        v.has_winws ? 'winws.exe/winws2.exe' : null,
         v.has_lists ? 'lists' : null
       ].filter(Boolean).map(x => `<span>${x}</span>`).join('');
       return `
@@ -1110,46 +1132,195 @@
   window.activate = async (name) => { state.activeVersion = state.versions.find(v => v.name === name); await scanVersions(name); };
 
   const updateZapretBtn = $id('updateZapretBtn');
-  if (updateZapretBtn) {
-    updateZapretBtn.onclick = async () => {
-      if (!state.activeVersion) return showToast('Сначала выберите версию.', 'info');
+  let zapretUpdateNotified = null;
+  let zapretUpdateTimer = null;
 
-      updateZapretBtn.disabled = true;
-      $id('updateZapretLabel').textContent = 'Проверка версии';
+  // Тихая проверка сборки Zapret: подпись кнопки и тост с действием «Обновить».
+  async function checkZapretUpdate({ silent = true } = {}) {
+    if (!state.activeVersion) return;
+    try {
+      const [local, remote] = await withTimeout(
+        invoke('check_zapret_version', { versionPath: state.activeVersion.path }),
+        5000,
+        'Сервер не отвечает'
+      );
+      const label = $id('updateZapretLabel');
+      if (!remote || local === remote) {
+        zapretUpdateNotified = null;
+        if (label) label.textContent = 'Обновить Zapret';
+        return;
+      }
+      if (label) label.textContent = `Обновить Zapret · ${remote}`;
+      if (zapretUpdateNotified === remote) return;
+      zapretUpdateNotified = remote;
+      showToast(`Доступна новая сборка Zapret ${remote} (у вас ${local}).`, 'info', {
+        timeout: 60000,
+        actionLabel: 'Обновить',
+        onAction: () => runZapretUpdate(),
+      });
+    } catch (err) {
+      if (!silent) showToast('Не удалось проверить обновления Zapret: ' + String(err), 'error');
+    }
+  }
 
-      try {
-        const [local, remote] = await withTimeout(
-          invoke('check_zapret_version', { versionPath: state.activeVersion.path }),
-          5000,
-          'Сервер не отвечает'
-        );
+  // Старт + раз в 6 часов: без этого о новой сборке никто не узнавал.
+  function scheduleZapretUpdateCheck(delay = 4000) {
+    clearTimeout(zapretUpdateTimer);
+    zapretUpdateTimer = null;
+    zapretUpdateTimer = setTimeout(async () => {
+      zapretUpdateTimer = null;
+      await checkZapretUpdate({ silent: true });
+      scheduleZapretUpdateCheck(6 * 60 * 60 * 1000);
+    }, delay);
+  }
 
-        if (local === remote) {
-          showToast(`У вас самая свежая версия: ${local}`, 'success');
-          return;
-        }
+  async function runZapretUpdate() {
+    if (!state.activeVersion) return showToast('Сначала выберите версию.', 'info');
+    if (!updateZapretBtn) return;
 
-        if (!(await showConfirm(`Найдена новая версия.\nУ вас: ${local}\nДоступна: ${remote}\n\nСкачать, распаковать и перенести настройки?`))) return;
+    updateZapretBtn.disabled = true;
+    $id('updateZapretLabel').textContent = 'Проверка версии';
 
-        const oldName = state.activeVersion.name;
-        const oldPath = state.activeVersion.path;
-        $id('updateZapretLabel').textContent = 'Скачивание';
+    try {
+      const [local, remote] = await withTimeout(
+        invoke('check_zapret_version', { versionPath: state.activeVersion.path }),
+        5000,
+        'Сервер не отвечает'
+      );
 
-        const newDirName = await invoke('download_zapret', { rootPath: state.rootPath, activeName: oldName, newVersion: remote });
-        await scanVersions(newDirName);
+      if (local === remote) {
+        showToast(`У вас самая свежая версия: ${local}`, 'success');
+        return;
+      }
 
+      if (!(await showConfirm(`Найдена новая версия.\nУ вас: ${local}\nДоступна: ${remote}\n\nСкачать, распаковать и перенести настройки?`))) return;
+
+      const oldName = state.activeVersion.name;
+      const oldPath = state.activeVersion.path;
+      $id('updateZapretLabel').textContent = 'Скачивание';
+
+      const newDirName = await invoke('download_zapret', { rootPath: state.rootPath, activeName: oldName, newVersion: remote });
+      zapretUpdateNotified = null;
+      await scanVersions(newDirName);
+      $id('updateZapretLabel').textContent = 'Обновить Zapret';
+
+      // Служба всё ещё указывает на старый каталог. Пока она не переустановлена
+      // на новой версии, удалять старую папку нельзя — иначе служба сломается.
+      const safeToDeleteOld = await offerServiceReinstallAfterUpdate();
+      if (safeToDeleteOld) {
         if (await showConfirm(`Обновлено до ${remote}.\nУдалить старую версию (${oldName})?`)) {
           await invoke('delete_version', { rootPath: state.rootPath, versionPath: oldPath });
           await scanVersions(newDirName);
         }
-      } catch(e) {
-        showToast('Ошибка обновления: ' + e, 'error');
-      } finally {
-        updateZapretBtn.disabled = false;
-        $id('updateZapretLabel').textContent = 'Обновить Zapret';
+      } else {
+        logTo($id('versionsLog'),
+          `Старая версия ${oldName} оставлена: служба может на неё ссылаться.`,
+          'info');
       }
-    };
+    } catch(e) {
+      showToast('Ошибка обновления: ' + e, 'error');
+    } finally {
+      updateZapretBtn.disabled = false;
+      $id('updateZapretLabel').textContent = 'Обновить Zapret';
+    }
   }
+
+  if (updateZapretBtn) updateZapretBtn.onclick = () => runZapretUpdate();
+
+  // ---- Переустановка службы после обновления Zapret -----------------------
+  const reinstallServiceBtn = $id('reinstallServiceBtn');
+
+  // Возвращает true, если старую версию можно удалять: службы нет либо она
+  // успешно переустановлена на новой версии. Если пользователь отказался или
+  // стратегия не найдена — false, чтобы не сломать службу удалением папки.
+  async function offerServiceReinstallAfterUpdate() {
+    let strategy = null;
+    try {
+      strategy = await invoke('get_installed_strategy');
+    } catch (e) {
+      logTo($id('versionsLog'), 'Не удалось прочитать стратегию службы: ' + e, 'err');
+      return false;
+    }
+    if (!strategy) return true;
+
+    const ok = await showConfirm(
+      `Обновление установлено.\n\n` +
+      `Переустановить службу Zapret на версии «${state.activeVersion.name}» и проверить обход?\n` +
+      `Стратегия из реестра: ${strategy}\n\n` +
+      `Потребуется подтверждение администратора; тесты идут до 30 минут.`
+    );
+    if (!ok) return false;
+    return reinstallServiceAndTest({ ask: false });
+  }
+
+  async function reinstallServiceAndTest({ ask = true } = {}) {
+    if (!state.activeVersion) {
+      showToast('Сначала выберите версию.', 'info');
+      return false;
+    }
+    if (reinstallServiceBtn && reinstallServiceBtn.disabled) return false;
+
+    let strategy = null;
+    try {
+      strategy = await invoke('get_installed_strategy');
+    } catch (e) {
+      showToast('Не удалось прочитать установленную стратегию: ' + e, 'error');
+      return false;
+    }
+    if (!strategy) {
+      showToast(
+        'Служба Zapret не установлена или её стратегия неизвестна. Сначала установите службу.',
+        'info'
+      );
+      return false;
+    }
+
+    if (ask) {
+      const ok = await showConfirm(
+        `Переустановить службу Zapret на версии «${state.activeVersion.name}»?\n\n` +
+        `Стратегия из реестра: ${strategy}\n\n` +
+        `Потребуется подтверждение администратора. Затем запустятся встроенные тесты Zapret (до 30 минут).`
+      );
+      if (!ok) return false;
+    }
+
+    const label = $id('reinstallServiceLabel');
+    const spinner = $id('reinstallServiceSpinner');
+    const log = $id('versionsLog');
+    if (reinstallServiceBtn) reinstallServiceBtn.disabled = true;
+    if (spinner) spinner.hidden = false;
+    if (label) label.textContent = 'Переустановка и тесты…';
+    logTo(log, `Переустановка службы: стратегия «${strategy}»`, 'info');
+
+    try {
+      const output = await invoke('reinstall_and_test', {
+        versionPath: state.activeVersion.path,
+        strategyName: strategy,
+      });
+      logTo(log, `Служба переустановлена на версии «${state.activeVersion.name}».`, 'ok');
+      const lines = String(output || '').split(/\r?\n/).filter(Boolean);
+      if (!lines.length) logTo(log, 'Тесты завершены без вывода.', 'info');
+      lines.forEach(line => {
+        const cls = /blocked|fail|error|ошибка/i.test(line)
+          ? 'err'
+          : (/\[ok\]|summary|winws|success/i.test(line) ? 'ok' : '');
+        logTo(log, line, cls);
+      });
+      showToast('Служба переустановлена, тесты завершены.', 'success');
+      setTimeout(checkRunning, 2000);
+      return true;
+    } catch (e) {
+      logTo(log, 'Переустановка/тесты: ' + e, 'err');
+      showToast('Переустановка не выполнена: ' + e, 'error');
+      return false;
+    } finally {
+      if (reinstallServiceBtn) reinstallServiceBtn.disabled = false;
+      if (spinner) spinner.hidden = true;
+      if (label) label.textContent = 'Переустановить службу и проверить';
+    }
+  }
+
+  if (reinstallServiceBtn) reinstallServiceBtn.onclick = () => reinstallServiceAndTest();
 
   // --- Свитчер раскладки (бэкенд в lib.rs) ---
 

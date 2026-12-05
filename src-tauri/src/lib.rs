@@ -412,6 +412,19 @@ fn is_allowed_github_url(url: &str) -> bool {
         || lower.starts_with("https://github.com/")
 }
 
+/// Ядро Zapret: 1.x — `winws.exe`, 2.x — `winws2.exe`.
+fn is_winws_exe(path: &Path) -> bool {
+    path.file_name()
+        .map(|name| name.to_string_lossy().to_ascii_lowercase())
+        .is_some_and(|name| name == "winws.exe" || name == "winws2.exe")
+}
+
+fn has_winws_exe(bin_dir: &Path) -> bool {
+    ["winws.exe", "winws2.exe"]
+        .iter()
+        .any(|name| bin_dir.join(name).exists())
+}
+
 #[tauri::command]
 fn scan_versions(base_path: String) -> Result<Vec<VersionInfo>, String> {
     let path = Path::new(&base_path);
@@ -424,11 +437,12 @@ fn scan_versions(base_path: String) -> Result<Vec<VersionInfo>, String> {
             let p = entry.path();
             if p.is_dir() {
                 let name = entry.file_name().to_string_lossy().to_string();
-                if name.starts_with('.') || name == "zapret-data" {
+                // Папки, отодвинутые обновлением (`*.backup-*`), — не версии.
+                if name.starts_with('.') || name == "zapret-data" || name.contains(".backup-") {
                     continue;
                 }
                 let has_service = p.join("service.bat").exists();
-                let has_winws = p.join("bin").join("winws.exe").exists();
+                let has_winws = has_winws_exe(&p.join("bin"));
                 let has_lists =
                     p.join("lists").exists() || p.join("zapret-data").join("lists").exists();
                 if has_service || has_winws || has_lists {
@@ -480,7 +494,7 @@ async fn find_running_winws() -> Option<String> {
                             let rest = &line[start_quote + 1..];
                             if let Some(end_quote) = rest.find('"') {
                                 let path = &rest[..end_quote];
-                                if path.contains("winws.exe") {
+                                if is_winws_exe(Path::new(path)) {
                                     return Some(path.to_string());
                                 }
                             }
@@ -1171,6 +1185,25 @@ async fn check_zapret_version(version_path: String) -> Result<(String, String), 
     Ok((local_version, remote_version))
 }
 
+/// Скачивает, устанавливает и применяет обновление самого приложения.
+#[tauri::command]
+async fn install_app_update(app: tauri::AppHandle) -> Result<(), String> {
+    use tauri_plugin_updater::UpdaterExt;
+
+    let updater = app.updater().map_err(|e| e.to_string())?;
+    let update = updater
+        .check()
+        .await
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| "Обновлений нет".to_string())?;
+    update
+        .download_and_install(|_, _| {}, || {})
+        .await
+        .map_err(|e| e.to_string())?;
+    // NSIS-инсталлятор уже запущен; без перезапуска в памяти останется старая версия.
+    app.restart();
+}
+
 #[tauri::command]
 async fn download_zapret(
     root_path: String,
@@ -1189,10 +1222,31 @@ async fn download_zapret(
     let zip_path = root.join("update.zip");
     let extract_dir = root.join("temp_extracted");
 
-    let url = "https://github.com/Flowseal/zapret-discord-youtube/archive/refs/heads/main.zip";
-    let res = reqwest::get(url)
+    // Новая версия публикуется тегом: его содержимое совпадает с version.txt.
+    // Фолбэк на main — если тега ещё нет (сборка из ветки).
+    let tag_url = format!(
+        "https://github.com/Flowseal/zapret-discord-youtube/archive/refs/tags/{new_version}.zip"
+    );
+    let main_url = "https://github.com/Flowseal/zapret-discord-youtube/archive/refs/heads/main.zip";
+    let client = reqwest::Client::builder()
+        .connect_timeout(Duration::from_secs(15))
+        // Архив небольшой, но на медленном канале 5 секунд из проверки версии мало.
+        .timeout(Duration::from_secs(900))
+        .build()
+        .map_err(|e| e.to_string())?;
+    let mut res = client
+        .get(&tag_url)
+        .send()
         .await
-        .map_err(|e| e.to_string())?
+        .map_err(|e| format!("Сервер не отвечает: {e}"))?;
+    if !res.status().is_success() {
+        res = client
+            .get(main_url)
+            .send()
+            .await
+            .map_err(|e| format!("Сервер не отвечает: {e}"))?;
+    }
+    let res = res
         .error_for_status()
         .map_err(|e| format!("Не удалось скачать архив: {e}"))?;
     let bytes = res.bytes().await.map_err(|e| e.to_string())?;
@@ -1221,20 +1275,41 @@ async fn download_zapret(
         Err(err) => return Err(format!("Не удалось запустить PowerShell: {err}")),
     }
 
-    let extracted_content = extract_dir.join("zapret-discord-youtube-main");
+    // Имя корневой папки в архиве зависит от источника (`...-main` или `...-2.0.0`),
+    // поэтому берём единственную папку внутри распакованного архива.
+    let result = apply_zapret_archive(&extract_dir, &new_dir, &new_dir_name, &old_dir);
 
-    if new_dir.exists() {
-        let _ = fs::remove_file(&zip_path);
-        let _ = fs::remove_dir_all(&extract_dir);
-        return Err(format!(
-            "Папка '{}' уже существует. Удалите её вручную и повторите обновление.",
-            new_dir_name
-        ));
-    }
-    fs::rename(&extracted_content, &new_dir).map_err(|e| e.to_string())?;
-
+    // Временные файлы убираются при любом исходе, а не только при успехе.
     let _ = fs::remove_file(&zip_path);
     let _ = fs::remove_dir_all(&extract_dir);
+    result
+}
+
+/// Распакованный архив -> папка версии. Существующая папка этой версии не блокирует
+/// обновление: она отодвигается рядом с суффиксом `.backup-<время>`.
+fn apply_zapret_archive(
+    extract_dir: &Path,
+    new_dir: &Path,
+    new_dir_name: &str,
+    old_dir: &Path,
+) -> Result<String, String> {
+    let extracted_content = first_extracted_dir(extract_dir)?;
+
+    let mut backup: Option<PathBuf> = None;
+    if new_dir.exists() {
+        let path = new_dir.with_file_name(format!("{new_dir_name}.backup-{}", now_ms()));
+        fs::rename(new_dir, &path).map_err(|e| {
+            format!("Папка '{new_dir_name}' уже есть, и отодвинуть её не удалось: {e}")
+        })?;
+        backup = Some(path);
+    }
+    if let Err(err) = fs::rename(&extracted_content, new_dir) {
+        // Новая версия не встала — возвращаем прежнюю папку на место.
+        if let Some(path) = &backup {
+            let _ = fs::rename(path, new_dir);
+        }
+        return Err(err.to_string());
+    }
 
     let old_lists = old_dir.join("lists");
     let new_lists = new_dir.join("lists");
@@ -1245,8 +1320,47 @@ async fn download_zapret(
     let new_utils = new_dir.join("utils");
     if old_utils.exists() {
         let _ = merge_dirs(&old_utils, &new_utils);
+        // Флаги в архиве перезаписали бы пользовательские настройки.
+        for flag in [
+            "check_updates.enabled",
+            "game_filter.enabled",
+            "youtube_ws.enabled",
+        ] {
+            let src = old_utils.join(flag);
+            if src.is_file() {
+                let _ = fs::copy(&src, new_utils.join(flag));
+            }
+        }
     }
-    Ok(new_dir_name)
+
+    // merge_dirs склеил бы отключённый IPSet с новым списком и молча включил фильтр.
+    let old_ipset = old_lists.join("ipset-all.txt");
+    if old_ipset.is_file() {
+        let new_ipset = new_lists.join("ipset-all.txt");
+        match ipset_state_of(&old_ipset).as_str() {
+            "any" => {
+                let _ = fs::write(&new_ipset, "");
+            }
+            "none" => {
+                let _ = fs::write(&new_ipset, format!("{IPSET_NONE_STUB}\n"));
+            }
+            _ => {}
+        }
+    }
+
+    Ok(new_dir_name.to_string())
+}
+
+/// Единственная папка внутри распакованного архива.
+fn first_extracted_dir(dir: &Path) -> Result<PathBuf, String> {
+    let entries =
+        fs::read_dir(dir).map_err(|e| format!("Не удалось прочитать распакованный архив: {e}"))?;
+    let mut dirs = entries
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| path.is_dir());
+    dirs.next()
+        .ok_or_else(|| "В архиве Zapret нет папки со сборкой.".to_string())
 }
 
 #[tauri::command]
@@ -1447,7 +1561,12 @@ fn ipset_paths(version_path: &str) -> (std::path::PathBuf, std::path::PathBuf) {
 #[tauri::command]
 fn get_ipset_state(version_path: String) -> String {
     let (list_file, _) = ipset_paths(&version_path);
-    let Ok(content) = fs::read_to_string(&list_file) else {
+    ipset_state_of(&list_file)
+}
+
+/// Состояние IPSet по файлу списка — та же логика, что у команды.
+fn ipset_state_of(list_file: &Path) -> String {
+    let Ok(content) = fs::read_to_string(list_file) else {
         // Файла нет — фильтровать нечего.
         return "none".to_string();
     };
@@ -1557,26 +1676,206 @@ fn list_strategies(version_path: String) -> Result<Vec<String>, String> {
     Ok(bats)
 }
 
-#[tauri::command]
-fn install_strategy(version_path: String, strategy_name: String) -> Result<(), String> {
-    let bats = list_strategies(version_path.clone())?;
-    let index = bats.iter().position(|r| r == &strategy_name).map(|i| i + 1);
-    if let Some(idx) = index {
-        let bat_path = Path::new(&version_path).join("service.bat");
-        let ps_cmd = format!(
-            "Start-Process cmd -ArgumentList '/c echo {} ^| \"\"{}\"\" admin' -Verb RunAs",
-            idx,
-            bat_path.to_string_lossy()
-        );
-        let mut command = Command::new("powershell");
-        hide_console(&mut command);
-        command
-            .args(["-NoProfile", "-Command", &ps_cmd])
-            .spawn()
-            .map_err(|e| e.to_string())?;
-        Ok(())
+/// Путь к ветке службы zapret в реестре. `service.bat` пишет сюда имя
+/// выбранной стратегии, чтобы после обновления можно было восстановить её.
+const ZAPRET_SERVICE_KEY: &str = r"HKLM:\System\CurrentControlSet\Services\zapret";
+
+/// Скрипт читает имя установленной стратегии из реестра. Значение может
+/// содержать пробелы и скобки (`general (ALT11)`), поэтому берём его целиком,
+/// а не разбираем вывод `reg query` по словам.
+const INSTALLED_STRATEGY_SCRIPT: &str = r#"$ErrorActionPreference = 'Stop'
+$key = __KEY__
+$value = $null
+if (Test-Path -LiteralPath $key) {
+  $item = Get-ItemProperty -LiteralPath $key -ErrorAction SilentlyContinue
+  if ($null -ne $item) { $value = $item.'zapret-discord-youtube' }
+}
+if ($null -ne $value) { [Console]::Out.Write([string]$value) }
+"#;
+
+/// Готовит неинтерактивную копию `service.bat` и запускает установку службы.
+///
+/// Интерактивное меню `service.bat` нельзя кормить через stdin: его же
+/// вспомогательные функции (`findstr` при отсутствующем файле) вычитывают
+/// перенаправленный поток, после чего `set /p` получает EOF и меню зацикливается.
+/// Поэтому делаем временную копию рядом с оригиналом (`%~dp0` должен совпадать),
+/// подменяем приглашение выбора стратегии на значение из переменной окружения и
+/// убираем `pause`, чтобы процесс гарантированно завершился.
+const SERVICE_INSTALL_BODY: &str = r#"$dir = __DIR__
+$strategy = __STRATEGY__
+$serviceBat = Join-Path -Path $dir -ChildPath 'service.bat'
+$autoBat = Join-Path -Path $dir -ChildPath 'service_auto.bat'
+if (-not (Test-Path -LiteralPath $serviceBat)) { throw 'service.bat не найден в выбранной версии' }
+$strategyName = $strategy
+if ($strategyName -like '*.bat') { $strategyName = $strategyName.Substring(0, $strategyName.Length - 4) }
+$bats = @(Get-ChildItem -LiteralPath $dir -Filter '*.bat' | Where-Object { $_.Name -notlike 'service*' } | Sort-Object { [Regex]::Replace($_.Name, '(\d+)', { $args[0].Value.PadLeft(8, '0') }) } | ForEach-Object { $_.Name })
+$index = 0
+for ($i = 0; $i -lt $bats.Count; $i++) {
+  $base = [IO.Path]::GetFileNameWithoutExtension($bats[$i])
+  if ([string]::Equals($base, $strategyName, [StringComparison]::OrdinalIgnoreCase)) { $index = $i + 1; break }
+}
+if ($index -le 0) { throw ('Стратегия «' + $strategy + '» не найдена в обновлённой версии. Установка отменена, чтобы не подменить стратегию.') }
+try {
+  $text = [IO.File]::ReadAllText($serviceBat)
+  $nl = if ($text.Contains("`r`n")) { "`r`n" } else { "`n" }
+  $firstNl = $text.IndexOf("`n")
+  if ($firstNl -lt 0) { throw 'service.bat повреждён' }
+  $inject = 'if /i "%~1"=="zt_autoinstall" (' + $nl + 'setlocal EnableDelayedExpansion' + $nl + 'goto service_install' + $nl + ')'
+  $text = $text.Substring(0, $firstNl + 1) + $inject + $nl + $text.Substring($firstNl + 1)
+  $lines = $text -split "`r?`n"
+  for ($i = 0; $i -lt $lines.Count; $i++) {
+    $line = $lines[$i]
+    if ($line -match '^\s*set /p "choice=') { $lines[$i] = 'set "choice=%ZT_STRATEGY_INDEX%"' }
+    elseif ($line -match '^\s*pause\s*$') { $lines[$i] = 'exit /b 0' }
+  }
+  $text = $lines -join $nl
+  [IO.File]::WriteAllText($autoBat, $text, [Text.Encoding]::Default)
+  $env:ZT_STRATEGY_INDEX = [string]$index
+  $p = Start-Process -FilePath 'cmd.exe' -ArgumentList @('/c', ('"' + $autoBat + '" zt_autoinstall')) -WindowStyle Hidden -PassThru -Wait
+  if ($null -eq $p) { throw 'Не удалось запустить установку службы zapret' }
+  if ($p.ExitCode -ne 0) { throw ('service.bat завершился с кодом ' + $p.ExitCode) }
+} finally {
+  Remove-Item -LiteralPath $autoBat -Force -ErrorAction SilentlyContinue
+}
+"#;
+
+/// Запускает встроенные тесты Zapret уже в том же повышенном процессе, чтобы
+/// переустановка службы и проверка обхода уложились в один запрос UAC.
+const SERVICE_TEST_BODY: &str = r#"$testScript = Join-Path -Path $dir -ChildPath 'utils\test zapret.ps1'
+if (-not (Test-Path -LiteralPath $testScript)) { throw 'Не найден скрипт тестов Zapret' }
+$testArgs = '-NoProfile -ExecutionPolicy Bypass -File "' + $testScript + '"'
+$testProc = Start-Process -FilePath 'powershell.exe' -ArgumentList $testArgs -RedirectStandardInput __IN__ -RedirectStandardOutput __OUT__ -RedirectStandardError __ERR__ -WindowStyle Hidden -PassThru -Wait
+if ($null -eq $testProc) { throw 'Не удалось запустить тесты Zapret' }
+Set-Content -LiteralPath __CODE__ -Value $testProc.ExitCode -Encoding ASCII
+"#;
+
+fn with_crlf(text: &str) -> String {
+    text.replace("\r\n", "\n").replace('\n', "\r\n")
+}
+
+fn build_service_install_body(version_path: &str, strategy_name: &str) -> String {
+    with_crlf(
+        &SERVICE_INSTALL_BODY
+            .replace("__DIR__", &ps_quote(version_path))
+            .replace("__STRATEGY__", &ps_quote(strategy_name)),
+    )
+}
+
+fn build_service_test_body(input: &Path, stdout: &Path, stderr: &Path, code: &Path) -> String {
+    with_crlf(
+        &SERVICE_TEST_BODY
+            .replace("__IN__", &ps_quote(&input.to_string_lossy()))
+            .replace("__OUT__", &ps_quote(&stdout.to_string_lossy()))
+            .replace("__ERR__", &ps_quote(&stderr.to_string_lossy()))
+            .replace("__CODE__", &ps_quote(&code.to_string_lossy())),
+    )
+}
+
+fn read_installed_strategy_blocking() -> Result<Option<String>, String> {
+    let script =
+        with_crlf(&INSTALLED_STRATEGY_SCRIPT.replace("__KEY__", &ps_quote(ZAPRET_SERVICE_KEY)));
+    let output = crate::win_cmd::run_powershell(&script)?;
+    let value = output.trim();
+    Ok(if value.is_empty() {
+        None
     } else {
-        Err("Стратегия не найдена".into())
+        Some(value.to_string())
+    })
+}
+
+/// Имя стратегии, с которой сейчас установлена служба zapret (из реестра).
+#[tauri::command]
+async fn get_installed_strategy() -> Result<Option<String>, String> {
+    tokio::task::spawn_blocking(read_installed_strategy_blocking)
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+fn run_service_autoinstall_blocking(
+    version_path: &str,
+    strategy_name: &str,
+    with_tests: bool,
+) -> Result<Option<String>, String> {
+    let service_bat = Path::new(version_path).join("service.bat");
+    if !service_bat.is_file() {
+        return Err(format!("service.bat не найден: {}", service_bat.display()));
+    }
+    let strategy = strategy_name.trim();
+    if strategy.is_empty() {
+        return Err("Не выбрана стратегия для установки".into());
+    }
+
+    let mut body = build_service_install_body(version_path, strategy);
+    let test_paths = if with_tests {
+        Some(zapret_tests_paths()?)
+    } else {
+        None
+    };
+    if let Some((input, stdout, stderr, code)) = &test_paths {
+        body.push_str(&build_service_test_body(input, stdout, stderr, code));
+    }
+
+    let result = (|| {
+        run_elevated_script(&body)?;
+        let Some((_input, stdout, stderr, code)) = &test_paths else {
+            return Ok(None);
+        };
+        let mut log = read_text_lossy(stdout.as_path());
+        let err_text = read_text_lossy(stderr.as_path());
+        if !err_text.trim().is_empty() {
+            log.push_str("\r\n");
+            log.push_str(&err_text);
+        }
+        let code_text = read_text_lossy(code.as_path()).trim().to_string();
+        if !code_text.is_empty() && code_text != "0" {
+            if log.trim().is_empty() {
+                return Err(format!("Тесты завершились с кодом {code_text} без вывода"));
+            }
+            log = format!("[код выхода {code_text}]\r\n{log}");
+        }
+        Ok(Some(log))
+    })();
+
+    if let Some((input, stdout, stderr, code)) = &test_paths {
+        cleanup_files(&[
+            input.as_path(),
+            stdout.as_path(),
+            stderr.as_path(),
+            code.as_path(),
+        ]);
+    }
+    result
+}
+
+#[tauri::command]
+async fn install_strategy(version_path: String, strategy_name: String) -> Result<(), String> {
+    let task = tokio::task::spawn_blocking(move || {
+        run_service_autoinstall_blocking(&version_path, &strategy_name, false).map(|_| ())
+    });
+    match tokio::time::timeout(Duration::from_secs(10 * 60), task).await {
+        Ok(Ok(result)) => result,
+        Ok(Err(err)) => Err(err.to_string()),
+        Err(_) => Err(
+            "Установка службы не завершилась за 10 минут. Проверьте окно UAC и повторите.".into(),
+        ),
+    }
+}
+
+/// Переустанавливает службу на стратегии из реестра и сразу проверяет обход.
+/// Возвращает лог встроенных тестов Zapret.
+#[tauri::command]
+async fn reinstall_and_test(version_path: String, strategy_name: String) -> Result<String, String> {
+    let task = tokio::task::spawn_blocking(move || {
+        run_service_autoinstall_blocking(&version_path, &strategy_name, true)
+            .map(|log| log.unwrap_or_default())
+    });
+    match tokio::time::timeout(Duration::from_secs(30 * 60), task).await {
+        Ok(Ok(result)) => result,
+        Ok(Err(err)) => Err(err.to_string()),
+        Err(_) => Err(
+            "Переустановка и тесты не завершились за 30 минут. Проверьте окно UAC и повторите."
+                .into(),
+        ),
     }
 }
 
@@ -2720,7 +3019,7 @@ fn detect_layout_mistake(
     custom_en: &[String],
 ) -> Option<Correction> {
     let word = word.trim();
-    if word.chars().count() < 2 {
+    if word.is_empty() {
         return None;
     }
 
@@ -2751,7 +3050,7 @@ fn detect_layout_mistake(
     let corrected_normalized = normalize_for_lookup(&corrected);
     let known_in_opposite = opposite.contains(&corrected_normalized)
         || list_contains_normalized(custom_opposite, &corrected_normalized);
-    if corrected_normalized.chars().count() < 2 || !known_in_opposite {
+    if corrected_normalized.is_empty() || !known_in_opposite {
         return None;
     }
 
@@ -4261,13 +4560,8 @@ fn logical_bat_lines(text: &str) -> Vec<String> {
     result
 }
 
-/// Переменные из `set "NAME=value"` плюс порты Game Filter.
-fn bat_variables(
-    lines: &[String],
-    root: &Path,
-    game_tcp: &str,
-    game_udp: &str,
-) -> HashMap<String, String> {
+/// Переменные из строк `set "NAME=value"` с раскрытым `%~dp0`.
+fn collect_set_variables(lines: &[String], root: &Path) -> HashMap<String, String> {
     let prefix = bat_root_prefix(root);
     let mut vars: HashMap<String, String> = HashMap::new();
     for line in lines {
@@ -4286,6 +4580,18 @@ fn bat_variables(
         let value = value.trim_matches('"').replace("%~dp0", &prefix);
         vars.insert(name.trim().to_ascii_lowercase(), value);
     }
+    vars
+}
+
+/// Переменные из `set "..."` самого .bat плюс порты Game Filter.
+fn bat_variables(
+    lines: &[String],
+    root: &Path,
+    game_tcp: &str,
+    game_udp: &str,
+) -> HashMap<String, String> {
+    let prefix = bat_root_prefix(root);
+    let mut vars = collect_set_variables(lines, root);
 
     vars.entry("bin".to_string())
         .or_insert_with(|| format!("{prefix}bin\\"));
@@ -4294,6 +4600,27 @@ fn bat_variables(
     vars.insert("gamefiltertcp".to_string(), game_tcp.to_string());
     vars.insert("gamefilterudp".to_string(), game_udp.to_string());
     vars.insert("gamefilter".to_string(), game_tcp.to_string());
+    vars
+}
+
+/// Переменные из `service.bat`: в Zapret 2.x часть аргументов (`%YoutubeWSProfile%`,
+/// `%YoutubeWSOptions%`) задаётся там, а не в .bat стратегии. Значения с чужими
+/// подстановками (`%YoutubeWSActions%`, `!line!`) статически не раскрыть — такие
+/// переменные очищаются, чтобы winws2 не получил мусорный аргумент.
+fn service_bat_variables(root: &Path) -> HashMap<String, String> {
+    let Ok(bytes) = fs::read(root.join("service.bat")) else {
+        return HashMap::new();
+    };
+    let text = String::from_utf8_lossy(&bytes)
+        .trim_start_matches('\u{feff}')
+        .to_string();
+    let lines = logical_bat_lines(&text);
+    let mut vars = collect_set_variables(&lines, root);
+    for value in vars.values_mut() {
+        if value.contains('%') || value.contains('!') {
+            value.clear();
+        }
+    }
     vars
 }
 
@@ -4332,10 +4659,14 @@ fn split_windows_command_line(input: &str) -> Vec<String> {
     tokens
 }
 
-/// Ищет в строке вызов winws.exe и отделяет путь к exe от аргументов.
+/// Ищет в строке вызов `winws.exe` / `winws2.exe` и отделяет путь к exe от аргументов.
 fn extract_winws_invocation(line: &str) -> Option<(String, Vec<String>)> {
     let lowered = line.to_ascii_lowercase();
-    let index = lowered.find("winws.exe")?;
+    // 2.x запускает winws2.exe: подходят оба имени, берём встретившееся раньше.
+    let index = ["winws.exe", "winws2.exe"]
+        .iter()
+        .filter_map(|needle| lowered.find(needle))
+        .min()?;
     let prefix = &line[..index];
     let start = match prefix.rfind('"') {
         // Кавычка — открывающая для пути к exe: сразу после неё идёт путь.
@@ -4356,7 +4687,7 @@ fn extract_winws_invocation(line: &str) -> Option<(String, Vec<String>)> {
     };
     let tokens = split_windows_command_line(line[start..].trim());
     let exe = tokens.first()?.clone();
-    if !exe.to_ascii_lowercase().ends_with("winws.exe") {
+    if !is_winws_exe(Path::new(&exe)) {
         return None;
     }
     Some((exe, tokens[1..].to_vec()))
@@ -4729,6 +5060,16 @@ async fn run_strategy_blockcheck(
 
     let total = bats.len();
     let mut working: Vec<String> = Vec::new();
+    // В Zapret 2.x часть аргументов собирается в service.bat, а не в .bat стратегии.
+    let service_vars = service_bat_variables(root);
+    if service_vars
+        .get("youtubewsprofile")
+        .is_some_and(|value| value.is_empty())
+    {
+        log.push_str(
+            "[INFO] Youtube WS в тестах не применяется: его аргументы собираются в service.bat.\r\n",
+        );
+    }
 
     for (index, bat) in bats.iter().enumerate() {
         let name = bat
@@ -4748,7 +5089,8 @@ async fn run_strategy_blockcheck(
         };
 
         let lines = logical_bat_lines(&text);
-        let vars = bat_variables(&lines, root, &game_tcp, &game_udp);
+        let mut vars = service_vars.clone();
+        vars.extend(bat_variables(&lines, root, &game_tcp, &game_udp));
         let mut invocation = None;
         for line in &lines {
             let expanded = expand_bat_variables(line, &vars);
@@ -4759,7 +5101,7 @@ async fn run_strategy_blockcheck(
         }
 
         let Some((exe, args)) = invocation else {
-            log.push_str("[SKIP] в файле нет команды winws.exe\r\n");
+            log.push_str("[SKIP] в файле нет команды winws.exe/winws2.exe\r\n");
             continue;
         };
         if exe.contains('%') {
@@ -5511,10 +5853,12 @@ pub fn run() {
             get_config, save_config, scan_versions, find_running_winws,
             open_folder, run_as_admin, manage_service, read_list_files, read_list_file,
             write_list_file, merge_folders, sync_github, validate_list,
-            check_zapret_version, download_zapret, delete_version, create_start_menu_shortcut,
+            check_zapret_version, download_zapret, install_app_update, delete_version,
+            create_start_menu_shortcut,
             read_external_file, toggle_game_filter, get_game_filter_status,
             get_game_filter_config, set_ipset_state, get_ipset_state,
             toggle_zapret_update_check, get_zapret_update_check_status, list_strategies, install_strategy,
+            get_installed_strategy, reinstall_and_test,
             smart_parse_domains, clean_and_validate,
             consolidate_subdomains, check_dead_domains,
             get_trash_files, restore_trash_file, empty_trash,
@@ -5870,6 +6214,33 @@ mod switcher_tests {
     }
 
     #[test]
+    fn detects_single_character_word() {
+        // Односимвольные слова («а», «в», «у», «я») тоже исправляются:
+        // длину больше не проверяем, решает словарь противоположного языка.
+        let dicts = Dictionaries {
+            english: parse_english_dictionary("a\nb\nz\n"),
+            russian: parse_russian_dictionary("а 100\nв 90\n"),
+        };
+
+        let fix = detect_layout_mistake("f", false, &dicts, &[], &[]).expect("must detect");
+        assert_eq!(fix.corrected, "а");
+        assert!(fix.to_russian);
+        assert_eq!(fix.typed_len, 1);
+
+        // Символ, которого нет в словаре противоположного языка, не трогаем.
+        assert!(detect_layout_mistake("q", false, &dicts, &[], &[]).is_none());
+
+        // Слово есть в словаре текущего языка — не трогаем.
+        assert!(detect_layout_mistake("а", true, &dicts, &[], &[]).is_none());
+
+        // RU -> EN: «я» на клавише z.
+        let back = detect_layout_mistake("я", true, &dicts, &[], &[]).expect("must detect");
+        assert_eq!(back.corrected, "z");
+        assert!(!back.to_russian);
+        assert_eq!(back.typed_len, 1);
+    }
+
+    #[test]
     fn converts_russian_layout_to_english() {
         assert_eq!(convert_layout("привет", false), "ghbdtn");
         assert_eq!(convert_layout("Привет", false), "Ghbdtn");
@@ -6090,6 +6461,65 @@ mod blockcheck_parser_tests {
         .expect("winws command");
         assert_eq!(exe, r"C:\Program Files\zapret\bin\winws.exe");
         assert_eq!(args, vec!["--wf-tcp=80,443"]);
+    }
+
+    #[test]
+    fn recognizes_both_core_names() {
+        assert!(is_winws_exe(Path::new(r"C:\z\bin\winws.exe")));
+        assert!(is_winws_exe(Path::new(r"C:\z\bin\winws2.exe")));
+        assert!(!is_winws_exe(Path::new(r"C:\z\bin\windivert.exe")));
+    }
+
+    #[test]
+    fn extracts_winws2_with_lua_arguments() {
+        let (exe, args) = extract_winws_invocation(
+            r#"start "zapret: general" /min "C:\z\bin\winws2.exe" --wf-tcp-out=80,443 --lua-init=@"C:\z\lua\zapret-lib.lua" --new"#,
+        )
+        .expect("winws2 command");
+        assert_eq!(exe, r"C:\z\bin\winws2.exe");
+        assert!(args.iter().any(|arg| arg == "--wf-tcp-out=80,443"));
+        assert!(args.iter().any(|arg| arg.contains("zapret-lib.lua")));
+        assert_eq!(args.last().map(String::as_str), Some("--new"));
+    }
+
+    #[test]
+    fn parses_zapret2_strategy_with_service_variables() {
+        let dir = std::env::temp_dir().join("zapret-strategy-v2");
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("temp dir");
+        fs::write(
+            dir.join("service.bat"),
+            "set \"LUA=%~dp0lua\\\"\r\nset \"YoutubeWSProfile=--name=GooglevideoWS %YoutubeWSActions% --new\"\r\n",
+        )
+        .expect("service.bat");
+        let line = "start \"zapret: general\" /min \"%BIN%winws2.exe\" --lua-init=@\"%LUA%zapret-lib.lua\" %YoutubeWSProfile% --new";
+        let lines = logical_bat_lines(&format!(
+            "set \"BIN=%~dp0bin\\\"\r\nset \"LUA=%~dp0lua\\\"\r\n{line}\r\n"
+        ));
+        let mut vars = service_bat_variables(&dir);
+        vars.extend(bat_variables(&lines, &dir, "12", "12"));
+        let expanded = expand_bat_variables(line, &vars);
+        assert!(!expanded.contains('%'), "{expanded}");
+        let (exe, args) = extract_winws_invocation(&expanded).expect("winws2 command");
+        assert!(exe.to_ascii_lowercase().ends_with("winws2.exe"), "{exe}");
+        assert!(args.iter().any(|arg| arg.contains("zapret-lib.lua")));
+        assert_eq!(args.last().map(String::as_str), Some("--new"));
+    }
+
+    #[test]
+    fn service_bat_variables_drop_unresolvable_values() {
+        let dir = std::env::temp_dir().join("zapret-service-vars");
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("temp dir");
+        fs::write(
+            dir.join("service.bat"),
+            "set \"LUA=%~dp0lua\\\"\r\nset \"YoutubeWSProfile=--name=GooglevideoWS %YoutubeWSActions% --new\"\r\nset \"YoutubeWSOptions=\"\r\n",
+        )
+        .expect("write service.bat");
+        let vars = service_bat_variables(&dir);
+        assert!(vars["lua"].ends_with("lua\\"), "{:?}", vars.get("lua"));
+        assert_eq!(vars.get("youtubewsprofile").map(String::as_str), Some(""));
+        assert_eq!(vars.get("youtubewsoptions").map(String::as_str), Some(""));
     }
 
     #[test]
@@ -6397,5 +6827,108 @@ mod hosts_temp_file_tests {
         assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "6");
         drop(guard);
         let _ = fs::remove_file(&path);
+    }
+}
+
+#[cfg(test)]
+mod update_tests {
+    use super::*;
+
+    #[test]
+    fn update_replaces_existing_version_and_keeps_settings() {
+        let root = std::env::temp_dir().join("zapret-update-apply");
+        let _ = fs::remove_dir_all(&root);
+
+        // Распакованный архив: одна папка со сборкой.
+        let extract_root = root.join("temp_extracted");
+        let extract = extract_root.join("zapret-discord-youtube-2.0.0");
+        fs::create_dir_all(extract.join("lists")).expect("lists");
+        fs::create_dir_all(extract.join("utils")).expect("utils");
+        fs::write(
+            extract.join("service.bat"),
+            "set \"LOCAL_VERSION=2.0.0\"\r\n",
+        )
+        .expect("bat");
+        fs::write(extract.join("lists").join("ipset-all.txt"), "5.5.5.5/32\n").expect("ipset");
+        fs::write(
+            extract.join("utils").join("check_updates.enabled"),
+            "enabled",
+        )
+        .expect("flag");
+
+        // Папка этой версии уже лежит с прошлой попытки обновления.
+        let new_dir = root.join("zapret-discord-youtube-2.0.0");
+        fs::create_dir_all(&new_dir).expect("new dir");
+        fs::write(new_dir.join("stale.txt"), "old").expect("stale");
+
+        // Пользовательская сборка: IPSet выключен (0 байт), флаг обновлений снят.
+        let old_dir = root.join("zapret-discord-youtube-1.10.4");
+        fs::create_dir_all(old_dir.join("lists")).expect("old lists");
+        fs::create_dir_all(old_dir.join("utils")).expect("old utils");
+        fs::write(old_dir.join("lists").join("ipset-all.txt"), "").expect("old ipset");
+        fs::write(
+            old_dir.join("utils").join("check_updates.enabled"),
+            "disabled",
+        )
+        .expect("old flag");
+
+        let name = apply_zapret_archive(
+            &extract_root,
+            &new_dir,
+            "zapret-discord-youtube-2.0.0",
+            &old_dir,
+        )
+        .expect("apply archive");
+
+        assert_eq!(name, "zapret-discord-youtube-2.0.0");
+        assert!(new_dir.join("service.bat").is_file());
+        assert!(!new_dir.join("stale.txt").exists());
+        assert_eq!(
+            fs::read_to_string(new_dir.join("lists").join("ipset-all.txt")).expect("ipset"),
+            ""
+        );
+        assert_eq!(
+            fs::read_to_string(new_dir.join("utils").join("check_updates.enabled")).expect("flag"),
+            "disabled"
+        );
+        let backups = fs::read_dir(&root)
+            .expect("root")
+            .flatten()
+            .filter(|entry| entry.file_name().to_string_lossy().contains(".backup-"))
+            .count();
+        assert_eq!(backups, 1);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn update_requires_single_directory_in_archive() {
+        let dir = std::env::temp_dir().join("zapret-update-empty");
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("dir");
+        assert!(first_extracted_dir(&dir).is_err());
+        let _ = fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod service_install_tests {
+    use super::*;
+
+    #[test]
+    fn install_body_targets_strategy_without_stdin() {
+        let body = build_service_install_body(r"C:\Zapret Test", "general (ALT11)");
+        assert!(body.contains("zt_autoinstall"));
+        assert!(body.contains("set \"choice=%ZT_STRATEGY_INDEX%\""));
+        assert!(body.contains("'general (ALT11)'"));
+        assert!(body.contains("PadLeft(8, '0')"));
+        // Меню не должно получать ввод через stdin: только патч и env-переменная.
+        assert!(body.contains("if ($line -match '^\\s*set /p \"choice=')"));
+    }
+
+    #[test]
+    fn crlf_normalization_is_stable() {
+        assert_eq!(with_crlf("a\nb"), "a\r\nb");
+        assert_eq!(with_crlf("a\r\nb"), "a\r\nb");
+        assert_eq!(with_crlf("a\r\nb\nc"), "a\r\nb\r\nc");
     }
 }

@@ -16,7 +16,7 @@ Zapret (Flowseal). Tauri 2 + Rust, фронтенд — HTML/CSS и отдель
 | Задача | Команда | Ожидаемо |
 |---|---|---|
 | Проверка типов | `cd src-tauri && cargo check` | exit 0, без предупреждений |
-| Тесты | `cd src-tauri && cargo test --lib` | `57 passed; 0 failed` |
+| Тесты | `cd src-tauri && cargo test --lib` | `66 passed; 0 failed` |
 | Dev-запуск | `npm run tauri dev` | окно + консоль (в debug-сборке `eprintln!` виден в терминале) |
 | Релиз + инсталлятор | `npm run tauri build` | `Finished release` + NSIS (нужен ключ подписи, см. ниже) |
 | Пересборка установленной копии | `npm run redeploy` | сборка с ключом, тихая установка поверх прежней + запуск |
@@ -245,6 +245,15 @@ HTML и CSS в `index.html`, скрипт — отдельный `app.js` (`<scr
 
 ---
 
+- **Односимвольные слова тоже исправляются.** В `detect_layout_mistake` нет порога
+  минимальной длины: «а», «в», «у», «я», «к», «о», «с», «и» — настоящие слова русского
+  словаря. Что заменять, решает только наличие перевода в словаре противоположного языка,
+  поэтому `f` → `а`, а `q` → `й` (нет в словаре) остаётся как есть.
+- **Ядро Zapret 2.x — `bin\winws2.exe`.** Проверки не привязаны к имени `winws.exe`:
+  скан версий, поиск запущенного процесса и разбор `.bat`-стратегий принимают оба имени
+  (`is_winws_exe`, `has_winws_exe`). `%YoutubeWSOptions%`/`%YoutubeWSProfile%` в 2.x
+  задаются в `service.bat`, поэтому blockcheck подмешивает переменные оттуда; значения
+  с чужими подстановками очищаются, иначе winws2 получает мусорный аргумент.
 ## 5. Сборка, конфиг, релиз
 
 - `src-tauri/tauri.conf.json`: `frontendDist: "../src"`, `withGlobalTauri: true`,
@@ -357,3 +366,7 @@ HTML и CSS в `index.html`, скрипт — отдельный `app.js` (`<scr
 | 2026-11-25 | 1.3.3 | Аудит blockcheck: `sc` разбирается по значению состояния (OEM-вывод, любая локаль), конфликты ищутся только по службам из `service.bat`, добавлены BFE и залипший WinDivert; `hosts` предупреждает только о блокирующих `0.0.0.0`/`127.0.0.1`. Ожидание `winws` адаптивное (1,2–2,5 с), клиент без idle-соединений, IPv4 пробуется раньше IPv6 (иначе «чёрная дыра» IPv6 съедала таймаут и стратегия ложно проваливалась); путь `winws.exe` с пробелами больше не даёт `[SKIP]`; файлы задания/результата удаляются, аргументы `-ArgumentList` в кавычках, воркер без аргументов завершается с кодом 2, а не открывает GUI. Консоль: `[WARN]` жёлтый, лимит 100 без потери новой строки, отступ 36 + 1 + тело | `lib.rs`, `main.rs`, `app.js`, `index.html`, `AGENTS.md`, `CHANGELOG.md` | `cargo test --lib` (57), `fmt`, `clippy -D warnings`, `node --check`, превью, воркер на пути с пробелами |
 | 2026-11-25 | 1.3.3 | DNS/DoH и блокировка QUIC больше не занимают главный поток: `set_dns`, `reset_dns`, `toggle_quic_block` стали `async`, UAC-PowerShell идёт через `spawn_blocking` (правило 6); окно остаётся отзывчивым, пока открыт запрос прав | `network.rs`, `AGENTS.md` | `cargo fmt --all -- --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test --lib` (57) |
 | 2026-11-28 | 1.3.3 | Консольный режим `cli`: агенты и скрипты управляют списками, службой и сетью без окна, ответ в JSON | `cli.rs`, `main.rs`, `lib.rs`, `Cargo.toml`, `AGENTS.md`, `README.md` | `cargo fmt --all -- --check`, `cargo clippy --all-targets -D warnings`, `cargo test --lib` (57); `cli status/versions/lists/get/set` на живом конфиге и временной папке |
+| 2026-12-04 | 1.3.3 | Свитчер исправляет односимвольные слова: снят порог `< 2` в `detect_layout_mistake`, поэтому предлоги и местоимения «а», «в», «у», «я» переводятся из чужой раскладки | `lib.rs`, `AGENTS.md` | `cargo check`, `cargo test --lib` (58) |
+| 2026-12-04 | 1.3.3 | Совместимость с Zapret 2.0.0: ядро `winws2.exe` распознаётся в скане версий, поиске процесса и разборе стратегий; blockcheck берёт `%YoutubeWSProfile%`/`%YoutubeWSOptions%` из `service.bat`, значения с чужими подстановками очищаются; статус в UI больше не привязан к имени exe | `lib.rs`, `app.js`, `index.html`, `AGENTS.md` | `cargo check`, `cargo test --lib` (62), `node --check` |
+| 2026-12-04 | 1.3.3 | Обновления: `download_zapret` качает архив тега (фолбэк main), клиент с connect/общим таймаутом, временные файлы убираются при любом исходе, существующая папка версии отодвигается в `*.backup-<ms>` (с откатом при ошибке) вместо «удалите вручную», флаги `utils\*.enabled` и отключённый IPSet (`any`/`none`) переносятся как были. Приложение: команда `install_app_update` (updater `download_and_install` + `restart`), тост «Установить», проверка раз в 6 ч. Zapret: тихая проверка при старте и раз в 6 ч, тост «Обновить» и версия на кнопке | `lib.rs`, `app.js`, `AGENTS.md` | `cargo check`, `cargo test --lib` (64), `node --check`, `fmt`; архив тега 2.0.0: корень `zapret-discord-youtube-2.0.0` |
+| 2026-12-04 | 1.3.3 | Переустановка службы после обновления Zapret: стратегия читается из реестра (`zapret-discord-youtube`), ищется в новой версии по той же сортировке, что у `service.bat`; если её нет — установка отменяется, старая папка не удаляется. Установка и встроенные тесты идут в одном UAC. `service.bat` запускается через временную неинтерактивную копию `service_auto.bat` (stdin меню непригоден: статус-функции вычитывают поток). Кнопка «Переустановить службу и проверить» в списках; `install_strategy` переведён на тот же путь | `lib.rs`, `app.js`, `index.html`, `AGENTS.md`, `CHANGELOG.md` | `cargo fmt`, `cargo check`, `cargo clippy --all-targets -- -D warnings`, `cargo test --lib` (66), `node --check` |

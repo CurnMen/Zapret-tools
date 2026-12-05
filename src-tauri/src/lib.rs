@@ -1720,7 +1720,7 @@ try {
   $nl = if ($text.Contains("`r`n")) { "`r`n" } else { "`n" }
   $firstNl = $text.IndexOf("`n")
   if ($firstNl -lt 0) { throw 'service.bat повреждён' }
-  $inject = 'if /i "%~1"=="zt_autoinstall" (' + $nl + 'setlocal EnableDelayedExpansion' + $nl + 'goto service_install' + $nl + ')'
+  $inject = 'if /i "%~1"=="zt_autoinstall" (' + $nl + 'setlocal EnableDelayedExpansion' + $nl + 'call :game_switch_status' + $nl + 'goto service_install' + $nl + ')'
   $text = $text.Substring(0, $firstNl + 1) + $inject + $nl + $text.Substring($firstNl + 1)
   $lines = $text -split "`r?`n"
   for ($i = 0; $i -lt $lines.Count; $i++) {
@@ -6923,6 +6923,9 @@ mod service_install_tests {
         assert!(body.contains("PadLeft(8, '0')"));
         // Меню не должно получать ввод через stdin: только патч и env-переменная.
         assert!(body.contains("if ($line -match '^\\s*set /p \"choice=')"));
+        // Game Filter подставляется в аргументы ровно этими переменными, а выставляет их
+        // только :game_switch_status. Без вызова порты выйдут пустыми и служба упадёт.
+        assert!(body.contains("call :game_switch_status"));
     }
 
     #[test]

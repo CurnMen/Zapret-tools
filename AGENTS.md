@@ -25,7 +25,7 @@ Zapret (Flowseal). Tauri 2 + Rust, фронтенд — HTML/CSS и отдель
 | Проверка фронтенда | `node --check src/app.js` | JS синтаксически валиден (сборщика нет) |
 
 Артефакты: `src-tauri/target/release/zapret-tools.exe`,
-`src-tauri/target/release/bundle/nsis/Zapret Tools_1.3.2_x64-setup.exe`.
+`src-tauri/target/release/bundle/nsis/Zapret Tools_1.3.4_x64-setup.exe`.
 
 **Перед релизной сборкой обязательно остановить запущенный `zapret-tools.exe`** — иначе
 линковщик не перезапишет `.exe` («отказано в доступе»). Приложение живёт в трее, поэтому
@@ -285,7 +285,7 @@ HTML и CSS в `index.html`, скрипт — отдельный `app.js` (`<scr
 
 ## 6. Текущее состояние версии
 
-Версия **1.3.3**. Источник — `package.json`; `CHANGELOG.md` описывает состав версии.
+Версия **1.3.4**. Источник — `package.json`; `CHANGELOG.md` описывает состав версии.
 
 Закоммичено:
 
@@ -373,3 +373,5 @@ HTML и CSS в `index.html`, скрипт — отдельный `app.js` (`<scr
 | 2026-12-05 | 1.3.3 | YouTube WS из 2.0.0 в UI: `get_youtube_ws_mode`/`set_youtube_ws_mode` читают и пишут `utils\youtube_ws.enabled` в формате `service.bat` (`mode=ws-disorder|ws-disorder2|ws-fake|disabled`), список в шапке рядом с Game Filter; неизвестное значение в файле трактуется как `ws-disorder`, запись мусора отклоняется | `lib.rs`, `app.js`, `index.html`, `AGENTS.md`, `CHANGELOG.md` | `cargo check`, `cargo test --lib` (68), `node --check`, `clippy -D warnings` |
 | 2026-12-05 | 1.3.3 | Автоустановка службы через `service_auto.bat` падала: инъекция `zt_autoinstall` прыгала сразу на `:service_install`, минуя `:game_switch_status`, поэтому `%GameFilterTCP%`/`%GameFilterUDP%` подставлялись пустыми (`--filter-tcp=`, `--wf-tcp-out=...,`), `winws2` завершался, и служба падала с «неожиданно прервана». Добавлен `call :game_switch_status` в инъекцию и ассерт в тест | `lib.rs`, `AGENTS.md` | `cargo check`, `cargo test --lib` (66); живой прогон 2.0.0: ImagePath 4079 симв. побайтово совпал с бэкапом, служба Running, `winws2` 14,6 МБ |
 | 2026-12-04 | 1.3.3 | Переустановка службы после обновления Zapret: стратегия читается из реестра (`zapret-discord-youtube`), ищется в новой версии по той же сортировке, что у `service.bat`; если её нет — установка отменяется, старая папка не удаляется. Установка и встроенные тесты идут в одном UAC. `service.bat` запускается через временную неинтерактивную копию `service_auto.bat` (stdin меню непригоден: статус-функции вычитывают поток). Кнопка «Переустановить службу и проверить» в списках; `install_strategy` переведён на тот же путь | `lib.rs`, `app.js`, `index.html`, `AGENTS.md`, `CHANGELOG.md` | `cargo fmt`, `cargo check`, `cargo clippy --all-targets -- -D warnings`, `cargo test --lib` (66), `node --check` |
+| 2026-12-08 | 1.3.3 | README приведён к текущему состоянию: версия 1.3.3 и 68 тестов вместо 1.3.1/49, описаны Game Filter и YouTube WS, свитчер раскладки, сеть (DNS/DoH, QUIC), hosts, тесты Zapret и Blockcheck, инструменты, диагностика; в раздел `cli` добавлены `strategies`, `service`, `interfaces`, `dns`, `quic`, `log`; в артефактах исправлено имя инсталлятора на 1.3.3 | `README.md`, `AGENTS.md` | `cargo test --lib` (68), `git describe` (6 коммитов после тега), время артефактов сборки |
+| 2026-12-08 | 1.3.4 | Версия поднята до 1.3.4, чтобы шесть коммитов после тега `Zapret-Tools-V1.3.3` можно было выпустить обычным релизом: `package.json`, `package-lock.json`, `Cargo.toml`. В `CHANGELOG.md` появился раздел 1.3.4 (Zapret 2.0.0 и `winws2`, Game Filter и YouTube WS, переустановка службы после обновления, консольный режим `cli`), а послетеговые пункты убраны из раздела 1.3.3, в который не входили; README и имя инсталлятора в AGENTS.md переведены на 1.3.4 | `package.json`, `package-lock.json`, `src-tauri/Cargo.toml`, `src-tauri/Cargo.lock`, `CHANGELOG.md`, `README.md`, `AGENTS.md` | `cargo test --lib` (68), `git diff --stat`, поиск остатков 1.3.3 в версиях |

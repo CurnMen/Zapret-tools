@@ -46,7 +46,7 @@
 * `zapret-tools.exe` — портативный exe (файл, который ещё и запускает свитчер).
 * `Zapret.Tools_<версия>_x64-setup.exe` — NSIS-инсталлятор (та же сборка, ставится в выбранную папку и создаёт ярлык). Локальная сборка даёт файл с пробелом — `Zapret Tools_<версия>_x64-setup.exe`; на GitHub такой пробел заменяется точкой. Настройки при этом хранятся в `%APPDATA%\com.zapret.tools\config.json` и переустановку переживают.
 
-Текущая версия — `1.3.4` в `package.json`; `tauri.conf.json` берёт её оттуда, `Cargo.toml` держит только версию крейта. `cargo test --lib` проходит 68 тестов. Изменения после тега `Zapret-Tools-V1.3.3` — поддержка Zapret 2.0.0 (`winws2`), Game Filter и YouTube WS, переустановка службы после обновления и консольный режим `cli` — описаны в `CHANGELOG.md` и входят в 1.3.4. Артефакты этой версии нужно собрать заново: готовые файлы от 5 декабря 2026 подписаны как 1.3.3 (`src-tauri/target/release/zapret-tools.exe` и `src-tauri/target/release/bundle/nsis/Zapret Tools_1.3.3_x64-setup.exe`).
+Текущая версия — `1.3.4` в `package.json`; `tauri.conf.json` берёт её оттуда, `Cargo.toml` держит только версию крейта. `cargo test --lib` проходит 68 тестов. Изменения после тега `Zapret-Tools-V1.3.3` — поддержка Zapret 2.0.0 (`winws2`), Game Filter и YouTube WS, переустановка службы после обновления и консольный режим `cli` — описаны в `CHANGELOG.md` и входят в 1.3.4. Артефакты 1.3.4 собраны локально и подписаны: `src-tauri/target/release/zapret-tools.exe` и `src-tauri/target/release/bundle/nsis/Zapret Tools_1.3.4_x64-setup.exe` (с `.sig`).
 
 *Перед тем как загрузить новый релиз, убедись, что тег совпадает с версией в `package.json`. Если в `package.json` версия не та — собери заново.*
 

@@ -1478,8 +1478,8 @@
       </div>`).join('');
   }
 
-  // Отклонённые слова показаны компактными чипами: отказ мог быть случайным,
-  // поэтому у каждого чипа есть «↺» — снять отказ и вернуть предложение.
+  // Отклонённые слова показаны строками, как и предложения: видно пару слов
+  // и кнопку «Вернуть» — отказ мог быть случайным.
   function renderDeclinedWords() {
     const field = $id('customDeclinedField');
     const list = $id('declinedList');
@@ -1490,13 +1490,16 @@
     if (hint) hint.textContent = `всего: ${count}`;
     const clear = $id('clearDeclinedWordsBtn');
     if (clear) clear.disabled = count === 0;
-    list.innerHTML = state.declinedWords.map((entry, index) => `
-      <span class="chip" title="${escapeHtml(entry.original)}">
-        <span class="chip-text">${escapeHtml(entry.original)}</span>
-        <button class="chip-x" type="button" data-declined-index="${index}" aria-label="Вернуть слово в предложения" title="Вернуть в предложения">
-          <svg class="icon"><use href="#i-rotate"></use></svg>
-        </button>
-      </span>`).join('');
+    list.innerHTML = state.declinedWords.map((entry, index) => {
+      const pair = entry.translated
+        ? `${escapeHtml(entry.original)}<span class="suggestion-source"> → ${escapeHtml(entry.translated)}</span>`
+        : escapeHtml(entry.original);
+      return `
+      <div class="exception-row">
+        <span>${pair}</span>
+        <button class="btn btn-ghost btn-sm" type="button" data-declined-index="${index}" title="Снять отказ и вернуть предложение">Вернуть</button>
+      </div>`;
+    }).join('');
   }
 
   function renderCustomDictList() {

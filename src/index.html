@@ -293,12 +293,6 @@
     #switcherExceptions, #switcherWordExceptions { max-height: 220px; overflow-y: auto; }
     [hidden] { display: none !important; }
     .word-badge { margin-left: 6px; padding: 1px 4px; border-radius: 4px; background: var(--surface-raised); color: var(--text-3); font: 500 9px/13px var(--font-ui); vertical-align: 1px; }
-    .chip-list { display: flex; flex-wrap: wrap; gap: 4px; }
-    .chip { display: inline-flex; align-items: center; gap: 4px; height: 24px; padding: 0 4px 0 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface-raised); font: 400 11px/16px var(--font-mono); color: var(--text-2); }
-    .chip-text { min-width: 0; max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .chip-x { display: grid; place-items: center; width: 18px; height: 18px; padding: 0; border: 0; border-radius: 4px; background: transparent; color: var(--text-3); cursor: pointer; }
-    .chip-x:hover { background: var(--surface-hover); color: var(--accent); }
-    .chip-x .icon { width: 11px; height: 11px; }
     .suggestion-actions { display: flex; align-items: center; gap: 2px; }
     .suggestion-source { color: var(--text-3); }
     .tab-badge { min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px; background: var(--accent); color: #10131a; font: 600 10px/16px var(--font-ui); text-align: center; }
@@ -912,8 +906,8 @@
             <span class="hint" id="declinedWordsHint"></span>
             <button class="btn btn-ghost btn-sm" type="button" id="clearDeclinedWordsBtn" title="Убрать все отказы">Очистить</button>
           </div>
-          <div class="chip-list" id="declinedList"></div>
-          <p class="hint">Нажмите ↺, чтобы снять отказ и вернуть слово в предложения.</p>
+          <div class="exception-list list-bounded list-compact" id="declinedList"></div>
+          <p class="hint">Нажмите «Вернуть», чтобы снять отказ и снова получать это предложение.</p>
         </div>
 
         <div class="notice">

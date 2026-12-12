@@ -3520,6 +3520,8 @@ struct SavedClipboard {
     previous: win_clipboard::ReadOutcome,
     /// Поколение буфера на момент, когда мы забрали его под себя.
     generation: u64,
+    /// Наш текст, который мы положили в буфер; `None` — ещё не положили.
+    ours: Option<String>,
 }
 
 /// Номер последней записи в буфер обмена.
@@ -3538,6 +3540,7 @@ impl SavedClipboard {
         Self {
             previous,
             generation: CLIPBOARD_GENERATION.fetch_add(1, Ordering::SeqCst) + 1,
+            ours: None,
         }
     }
 }
@@ -3551,7 +3554,9 @@ fn clipboard_put(text: &str) -> Option<SavedClipboard> {
         switcher_log("clipboard: не удалось положить исправленный текст");
         return None;
     }
-    Some(SavedClipboard::claim(previous))
+    let mut saved = SavedClipboard::claim(previous);
+    saved.ours = Some(text.to_string());
+    Some(saved)
 }
 
 /// Что делать с буфером после вставки исправленного слова.
@@ -3588,18 +3593,42 @@ fn restore_is_current(saved_generation: u64, current_generation: u64) -> bool {
     saved_generation == current_generation
 }
 
+/// В буфере всё ещё наш текст — только тогда можно вернуть прежнее содержимое.
+/// Если буфер заняло другое приложение, там лежит его копия: её нельзя стирать.
+#[cfg(windows)]
+fn restore_keeps_ours(ours: Option<&str>, current: &win_clipboard::ReadOutcome) -> bool {
+    match (ours, current) {
+        (None, _) => true,
+        (Some(expected), win_clipboard::ReadOutcome::Text(text)) => text == expected,
+        (Some(_), _) => false,
+    }
+}
+
+/// В буфере лежит ровно `expected`.
+#[cfg(windows)]
+fn clipboard_still_holds(expected: &str) -> bool {
+    restore_keeps_ours(Some(expected), &win_clipboard::read_text())
+}
+
 /// Возвращает прежнее содержимое буфера с задержкой: приложению нужно
 /// успеть прочитать вставленный текст.
 #[cfg(windows)]
 fn restore_clipboard(saved: SavedClipboard) {
     std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_millis(250));
+        // Задержка должна покрывать медленное приложение: если вернуть прежний
+        // текст раньше, чем оно прочитает буфер, Shift+Insert вставит старую
+        // копию — посторонний текст вместо исправленного слова.
+        std::thread::sleep(Duration::from_millis(800));
         // Пока шла задержка, буфер мог занять более новый поток правки:
         // возврат старого текста испортил бы его вставку.
         if !restore_is_current(
             saved.generation,
             CLIPBOARD_GENERATION.load(Ordering::SeqCst),
         ) {
+            return;
+        }
+        if !restore_keeps_ours(saved.ours.as_deref(), &win_clipboard::read_text()) {
+            switcher_log("clipboard: буфер перехвачен другим приложением, прежний текст не возвращаем");
             return;
         }
         match restore_action(&saved.previous) {
@@ -3721,11 +3750,18 @@ fn send_hotkey(enigo: &mut enigo::Enigo, modifier: HotkeyModifier, vk: u32, labe
     ok
 }
 
-/// Ждёт, пока приложение положит в буфер скопированный текст (до 400 мс).
+/// Ждёт, пока приложение положит в буфер скопированный текст (до 700 мс).
+///
+/// Текст принимается, только если номер буфера изменился после `sequence_before`.
+/// Приложение, которое не поняло Ctrl+Insert, оставляет прежнее содержимое,
+/// и раньше именно оно уходило в «исправление» — посторонний текст на экране.
 #[cfg(windows)]
-fn read_clipboard_text() -> Option<String> {
-    for _ in 0..20 {
+fn read_clipboard_text(sequence_before: u32) -> Option<String> {
+    for _ in 0..35 {
         std::thread::sleep(Duration::from_millis(20));
+        if win_clipboard::sequence_number() == sequence_before {
+            continue;
+        }
         if let Some(text) = win_clipboard::get_text() {
             if !text.trim().is_empty() {
                 return Some(text);
@@ -3808,11 +3844,14 @@ fn convert_selection_blocking() -> bool {
     }
 
     let saved = SavedClipboard::claim(original);
-    let restore = || restore_clipboard(saved.clone());
+    // Номер после очистки: наша вставка или чужое копирование его увеличит.
+    // Если номер не изменился, приложение выделение не скопировало.
+    let sequence_before = win_clipboard::sequence_number();
+    let restore = |saved: &SavedClipboard| restore_clipboard(saved.clone());
 
     let Ok(mut enigo) = Enigo::new(&Settings::default()) else {
         switcher_log("selection: не удалось создать Enigo");
-        restore();
+        restore(&saved);
         return false;
     };
 
@@ -3821,7 +3860,7 @@ fn convert_selection_blocking() -> bool {
     //    физически зажат — именно это открывало DevTools в браузерах.
     let mut copied = None;
     if send_hotkey(&mut enigo, HotkeyModifier::Control, VK_INSERT, "copy") {
-        copied = read_clipboard_text();
+        copied = read_clipboard_text(sequence_before);
     }
 
     // Запасной вариант для приложений, где Ctrl+Insert не назначен.
@@ -3835,42 +3874,57 @@ fn convert_selection_blocking() -> bool {
             VK_COPY_FALLBACK,
             "copy",
         ) {
-            copied = read_clipboard_text();
+            copied = read_clipboard_text(sequence_before);
         }
     }
 
     let Some(selected) = copied else {
         // Выделения не было — ничего не делаем.
         drop(enigo);
-        restore();
+        restore(&saved);
         return false;
     };
 
     let Some(source_russian) = detect_text_language(&selected) else {
         switcher_log("selection: текст смешанный или без букв, пропускаем");
         drop(enigo);
-        restore();
+        restore(&saved);
         return false;
     };
 
     let converted = convert_layout(&selected, !source_russian);
     if converted == selected {
         drop(enigo);
-        restore();
+        restore(&saved);
         return false;
     }
 
     if !win_clipboard::set_text(&converted) {
         switcher_log("selection: не удалось положить текст в буфер");
         drop(enigo);
-        restore();
+        restore(&saved);
+        return false;
+    }
+    // Дальше в буфере лежит преобразованный текст: возврат прежнего
+    // содержимого разрешён, только пока в буфере он.
+    let tail_saved = SavedClipboard {
+        ours: Some(converted.clone()),
+        ..saved.clone()
+    };
+
+    // 3. Перед вставкой проверяем, что в буфере наш текст: менеджер буфера
+    //    мог его заменить, и Shift+Insert вставил бы чужую копию.
+    if !clipboard_still_holds(&converted) {
+        switcher_log("selection: буфер перехвачен, вставка отменена");
+        drop(enigo);
+        restore(&tail_saved);
         return false;
     }
 
-    // 3. Вставка поверх выделения заменяет его.
+    // 4. Вставка поверх выделения заменяет его.
     let pasted = paste_clipboard(&mut enigo);
     drop(enigo);
-    restore();
+    restore(&tail_saved);
     pasted
 }
 
@@ -3937,22 +3991,29 @@ fn replace_word(
     ensure_keyboard_layout(to_russian);
     std::thread::sleep(Duration::from_millis(30));
 
-    // 3. Вставляем через Shift+Insert.
-    let pasted = paste_clipboard(&mut enigo);
+    // 3. Перед вставкой проверяем, что в буфере всё ещё наш текст. Пока шли
+    //    Backspace'ы, буфер мог занять другой процесс (менеджер буфера, история
+    //    буфера, копирование пользователя) — Shift+Insert вставил бы чужое.
+    let ours = clipboard_still_holds(text);
+    if !ours {
+        switcher_log("paste: буфер перехвачен, вставляем текст напрямую");
+    }
+    let mut applied = ours && paste_clipboard(&mut enigo);
 
     // 4. Горячая клавиша не отправилась — вводим текст одним SendInput через
     //    Unicode (enigo 0.3 собирает все события в один батч, это не
     //    посимвольные лаги).
-    if !pasted {
-        switcher_log("paste: Shift+Insert не отправился, вводим текст через enigo.text()");
-        if let Err(err) = enigo.text(text) {
-            switcher_log(format!("paste: enigo.text тоже не удался: {err}"));
+    if !applied {
+        switcher_log("paste: Shift+Insert не сработал, вводим текст через enigo.text()");
+        match enigo.text(text) {
+            Ok(()) => applied = true,
+            Err(err) => switcher_log(format!("paste: enigo.text тоже не удался: {err}")),
         }
     }
 
     drop(enigo);
     restore_clipboard(saved);
-    pasted
+    applied
 }
 
 #[cfg(not(windows))]
@@ -6732,6 +6793,29 @@ mod clipboard_restore_tests {
             restore_action(&ReadOutcome::Unavailable),
             RestoreAction::Leave
         );
+    }
+
+    #[test]
+    fn restore_skips_when_buffer_was_taken_over() {
+        // Наше слово на месте — прежний текст возвращаем.
+        assert!(restore_keeps_ours(
+            Some("привет"),
+            &ReadOutcome::Text("привет".to_string())
+        ));
+        // Другое приложение записало своё — чужое не трогаем.
+        assert!(!restore_keeps_ours(
+            Some("привет"),
+            &ReadOutcome::Text("чужое".to_string())
+        ));
+        assert!(!restore_keeps_ours(
+            Some("привет"),
+            &ReadOutcome::Unavailable
+        ));
+        // Мы ничего не клали — ведём себя как раньше.
+        assert!(restore_keeps_ours(
+            None,
+            &ReadOutcome::Text("чужое".to_string())
+        ));
     }
 
     #[test]

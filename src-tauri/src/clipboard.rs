@@ -21,8 +21,8 @@ use std::thread::sleep;
 use std::time::Duration;
 use windows::Win32::Foundation::{GlobalFree, HANDLE, HGLOBAL};
 use windows::Win32::System::DataExchange::{
-    CloseClipboard, EmptyClipboard, EnumClipboardFormats, GetClipboardData, OpenClipboard,
-    SetClipboardData,
+    CloseClipboard, EmptyClipboard, EnumClipboardFormats, GetClipboardData,
+    GetClipboardSequenceNumber, OpenClipboard, SetClipboardData,
 };
 use windows::Win32::System::Memory::{
     GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock, GMEM_MOVEABLE,
@@ -165,6 +165,16 @@ pub fn get_text() -> Option<String> {
         ReadOutcome::Empty => Some(String::new()),
         ReadOutcome::Unavailable => None,
     }
+}
+
+/// Номер последней записи в буфер (WinAPI `GetClipboardSequenceNumber`).
+///
+/// Номер растёт при каждой записи или очистке буфера и не меняется от чтения.
+/// По нему вызывающий код отличает «приложение скопировало выделение» от
+/// «буфер остался прежним»: во втором случае в буфере лежит посторонний текст.
+pub fn sequence_number() -> u32 {
+    // SAFETY: функция только читает внутренний счётчик Windows.
+    unsafe { GetClipboardSequenceNumber() }
 }
 
 /// Кладёт Unicode-текст в буфер. `false` — не удалось после всех попыток.

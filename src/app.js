@@ -2607,13 +2607,26 @@
     }
   });
 
-  document.querySelectorAll('.tab').forEach(tab => {
+  document.querySelectorAll('.workspace-tab').forEach(tab => {
     tab.onclick = () => {
-      document.querySelectorAll('.tab').forEach(t => {
+      document.querySelectorAll('.workspace-tab').forEach(t => {
         t.classList.remove('active');
         t.setAttribute('aria-selected', 'false');
       });
-      document.querySelectorAll('.tab-content').forEach(c => c.classList.remove('active'));
+      document.querySelectorAll('.workspace').forEach(w => w.classList.remove('active'));
+      tab.classList.add('active');
+      tab.setAttribute('aria-selected', 'true');
+      $id('workspace-' + tab.dataset.workspace).classList.add('active');
+    };
+  });
+
+  document.querySelectorAll('#workspace-zapret .tab').forEach(tab => {
+    tab.onclick = () => {
+      document.querySelectorAll('#workspace-zapret .tab').forEach(t => {
+        t.classList.remove('active');
+        t.setAttribute('aria-selected', 'false');
+      });
+      document.querySelectorAll('#workspace-zapret .tab-content').forEach(c => c.classList.remove('active'));
       tab.classList.add('active');
       tab.setAttribute('aria-selected', 'true');
       $id('tab-' + tab.dataset.tab).classList.add('active');

@@ -187,7 +187,8 @@
     .file-btn.user-file .file-name::before { content: ""; display: inline-block; width: 4px; height: 4px; margin-right: 7px; border-radius: 50%; background: var(--positive); vertical-align: middle; }
     .line-count { flex: none; font-size: 11px; color: var(--text-3); font-variant-numeric: tabular-nums; }
     .file-btn.active .line-count { color: var(--text-2); }
-    .tool-box { display: flex; flex-direction: column; flex: none; gap: 8px; padding: 12px; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; }
+    .tool-box { display: flex; flex-direction: column; flex: none; gap: 14px; padding: 12px; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; }
+    .tool-group { display: flex; flex-direction: column; gap: 5px; }
     .tool-title { display: flex; align-items: center; gap: 8px; font-size: 12px; font-weight: 500; color: var(--text-2); }
     .tool-title .icon { width: 14px; height: 14px; color: var(--text-3); }
     .hint { font-size: 11px; line-height: 16px; color: var(--text-3); }
@@ -641,19 +642,23 @@
               <svg class="icon"><use href="#i-refresh"></use></svg>
               <span>Обновление ядра Zapret</span>
             </div>
-            <button id="updateZapretBtn" class="btn btn-secondary btn-block" type="button"
-                    title="Скачать новую сборку Zapret и перенести в неё ваши списки">
-              <svg class="icon"><use href="#i-download"></use></svg>
-              <span id="updateZapretLabel">Обновить Zapret</span>
-            </button>
-            <p class="tool-hint">Перенесет ваши списки в новую версию</p>
-            <button id="reinstallServiceBtn" class="btn btn-secondary btn-block" type="button"
-                    title="Восстановить стратегию из реестра на активной версии и проверить обход">
-              <span class="spinner btn-spinner" id="reinstallServiceSpinner" hidden></span>
-              <svg class="icon"><use href="#i-rotate"></use></svg>
-              <span id="reinstallServiceLabel">Переустановить службу и проверить</span>
-            </button>
-            <p class="tool-hint">Стратегия берётся из реестра; если её нет в новой версии — установка отменяется</p>
+            <div class="tool-group">
+              <button id="updateZapretBtn" class="btn btn-secondary btn-block" type="button"
+                      title="Скачать новую сборку Zapret и перенести в неё ваши списки">
+                <svg class="icon"><use href="#i-download"></use></svg>
+                <span id="updateZapretLabel">Обновить Zapret</span>
+              </button>
+              <p class="tool-hint">Перенесет ваши списки в новую версию</p>
+            </div>
+            <div class="tool-group">
+              <button id="reinstallServiceBtn" class="btn btn-secondary btn-block" type="button"
+                      title="Восстановить стратегию из реестра на активной версии и проверить обход">
+                <span class="spinner btn-spinner" id="reinstallServiceSpinner" hidden></span>
+                <svg class="icon"><use href="#i-rotate"></use></svg>
+                <span id="reinstallServiceLabel">Переустановить службу и проверить</span>
+              </button>
+              <p class="tool-hint">Стратегия берётся из реестра; если её нет — установка отменяется</p>
+            </div>
           </div>
         </aside>
 

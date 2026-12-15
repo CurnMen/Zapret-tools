@@ -129,7 +129,8 @@
     .btn-danger:hover:not(:disabled) { background: var(--danger-soft); border-color: rgba(224, 108, 117, 0.5); color: #f08b93; }
     .btn-sm { height: 30px; padding: 0 10px; font-size: 12px; }
     .btn-sm .icon { width: 14px; height: 14px; }
-    .btn-block { width: 100%; }
+    .btn-block { width: 100%; max-width: 100%; min-width: 0; height: auto; min-height: 34px; padding: 7px 10px; white-space: normal; line-height: 16px; text-align: center; }
+    .btn-block .icon, .btn-block .btn-spinner { flex: none; }
     .icon-btn { display: grid; place-items: center; width: 26px; height: 26px; border: 0; border-radius: 6px; background: transparent; color: var(--text-3); cursor: pointer; }
     .icon-btn:hover { background: var(--danger-soft); color: var(--danger); }
     .icon-btn:disabled { opacity: 0.4; cursor: not-allowed; }

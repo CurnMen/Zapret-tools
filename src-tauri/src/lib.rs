@@ -6390,6 +6390,27 @@ mod switcher_tests {
     }
 
     #[test]
+    fn keeps_russian_short_words_with_embedded_dictionaries() {
+        // Русские «в», «и», «а», «он» — настоящие слова русского словаря,
+        // поэтому при вводе в русской раскладке их не трогаем.
+        let dicts = load_dictionaries().expect("embedded dictionaries");
+        for word in ["в", "и", "а", "он", "В", "И", "А", "Он"] {
+            assert!(
+                detect_layout_mistake(word, true, &dicts, &[], &[]).is_none(),
+                "русское «{word}» не должно исправляться"
+            );
+        }
+
+        // Контроль: те же слова, набранные латиницей в EN-раскладке, исправляются.
+        let fix = detect_layout_mistake("jy", false, &dicts, &[], &[]).expect("jy -> он");
+        assert_eq!(fix.corrected, "он");
+        assert!(fix.to_russian);
+        assert_eq!(convert_layout("в", false), "d");
+        assert_eq!(convert_layout("и", false), "b");
+        assert_eq!(convert_layout("а", false), "f");
+    }
+
+    #[test]
     fn converts_russian_layout_to_english() {
         assert_eq!(convert_layout("привет", false), "ghbdtn");
         assert_eq!(convert_layout("Привет", false), "Ghbdtn");

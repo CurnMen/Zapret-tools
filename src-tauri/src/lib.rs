@@ -3100,7 +3100,16 @@ fn detect_layout_mistake(
     };
 
     // Слово есть в текущем словаре (базовом или пользовательском) — не трогаем.
-    if current.contains(&normalized) || list_contains_normalized(custom_current, &normalized) {
+    // Исключение — короткие латинские слова (1–2 буквы): в английском списке
+    // это мусорные токены вроде «f» и «ns», из-за которых «а ты кто» в чужой
+    // раскладке превращалось в «f ns кто». Для них решает русский словарь.
+    let known_in_current =
+        current.contains(&normalized) || list_contains_normalized(custom_current, &normalized);
+    let latin_short = !current_is_russian
+        && word.chars().count() <= 2
+        && !list_contains_normalized(custom_current, &normalized)
+        && !is_real_english_short_word(&normalized);
+    if known_in_current && !latin_short {
         return None;
     }
 
@@ -3120,6 +3129,13 @@ fn detect_layout_mistake(
         corrected,
         to_russian: !current_is_russian,
     })
+}
+
+/// Настоящие короткие английские слова, которые случайно совпадают с русскими
+/// при переводе по клавишам («vs» → «мы», «er» → «ук», «ye» → «ну»).
+/// Их автозамена не трогает: иначе обычный английский текст ломается.
+fn is_real_english_short_word(word: &str) -> bool {
+    matches!(word, "vs" | "er" | "ye")
 }
 
 /// Перевод слова по позициям клавиш: `ghbdtn` -> `привет` и обратно.
@@ -6408,6 +6424,36 @@ mod switcher_tests {
         assert_eq!(convert_layout("в", false), "d");
         assert_eq!(convert_layout("и", false), "b");
         assert_eq!(convert_layout("а", false), "f");
+    }
+
+    #[test]
+    fn fixes_short_latin_words_with_embedded_dictionaries() {
+        // «а ты кто» в английской раскладке: «f ns rnj» -> «а ты кто».
+        // «f» и «ns» есть в английском списке как мусорные токены, но это
+        // не причина оставлять фразу наполовину непереведённой.
+        let dicts = load_dictionaries().expect("embedded dictionaries");
+        let fix = detect_layout_mistake("f", false, &dicts, &[], &[]).expect("f -> а");
+        assert_eq!(fix.corrected, "а");
+        assert!(fix.to_russian);
+        let fix = detect_layout_mistake("ns", false, &dicts, &[], &[]).expect("ns -> ты");
+        assert_eq!(fix.corrected, "ты");
+        assert!(fix.to_russian);
+        let fix = detect_layout_mistake("rnj", false, &dicts, &[], &[]).expect("rnj -> кто");
+        assert_eq!(fix.corrected, "кто");
+
+        // Настоящие английские слова и обычные латинские пары не трогаем.
+        for word in ["vs", "er", "ye", "is", "on", "it"] {
+            assert!(
+                detect_layout_mistake(word, false, &dicts, &[], &[]).is_none(),
+                "английское «{word}» не должно исправляться"
+            );
+        }
+        // Русские короткие слова в русской раскладке остаются как введены.
+        for word in ["а", "ты", "кто", "он"] {
+            assert!(detect_layout_mistake(word, true, &dicts, &[], &[]).is_none());
+        }
+        // Пользовательский словарь важнее: добавленное «f» не трогаем.
+        assert!(detect_layout_mistake("f", false, &dicts, &[], &["f".to_string()]).is_none());
     }
 
     #[test]

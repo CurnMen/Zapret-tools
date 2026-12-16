@@ -1810,6 +1810,29 @@ if ($null -eq $testProc) { throw 'Не удалось запустить тес�
 Set-Content -LiteralPath __CODE__ -Value $testProc.ExitCode -Encoding ASCII
 "#;
 
+/// Останавливает winws/winws2 — они держат драйвер WinDivert и мешают
+/// переустановке службы.
+const SERVICE_KILL_WINWS: &str = r#"Get-Process -Name 'winws', 'winws2' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+"#;
+
+/// `test zapret.ps1` отказывается работать, пока существует служба `zapret`.
+/// Поэтому перед тестами служба и драйверы WinDivert удаляются, а после тестов
+/// (в `finally`) служба ставится заново на ту же стратегию.
+const SERVICE_REMOVE_FOR_TESTS: &str = r#"$ErrorActionPreference = 'Continue'
+for ($attempt = 0; $attempt -lt 10; $attempt++) {
+  if (-not (Get-Service -Name 'zapret' -ErrorAction SilentlyContinue)) { break }
+  & sc.exe stop zapret *> $null
+  & sc.exe delete zapret *> $null
+  Start-Sleep -Milliseconds 500
+}
+& $killWinws
+foreach ($drv in @('WinDivert', 'WinDivert14')) {
+  & sc.exe stop $drv *> $null
+  & sc.exe delete $drv *> $null
+}
+Start-Sleep -Milliseconds 500
+"#;
+
 fn with_crlf(text: &str) -> String {
     text.replace("\r\n", "\n").replace('\n', "\r\n")
 }
@@ -1830,6 +1853,33 @@ fn build_service_test_body(input: &Path, stdout: &Path, stderr: &Path, code: &Pa
             .replace("__ERR__", &ps_quote(&stderr.to_string_lossy()))
             .replace("__CODE__", &ps_quote(&code.to_string_lossy())),
     )
+}
+
+/// Тело повышенного скрипта для «Переустановить службу и проверить»:
+/// установка службы → снятие службы для тестов → тесты → возврат службы.
+fn build_service_reinstall_test_body(
+    version_path: &str,
+    strategy_name: &str,
+    input: &Path,
+    stdout: &Path,
+    stderr: &Path,
+    code: &Path,
+) -> String {
+    let install = build_service_install_body(version_path, strategy_name);
+    let test = build_service_test_body(input, stdout, stderr, code);
+    with_crlf(&format!(
+        "$dir = {dir}\n\
+$runInstall = {{\n{install}\n}}\n\
+$killWinws = {{\n{kill}\n}}\n\
+& $runInstall\n\
+{remove}\n\
+try {{\n{test}\n}} finally {{\n& $killWinws\n& $runInstall\n}}\n",
+        dir = ps_quote(version_path),
+        install = install,
+        kill = with_crlf(SERVICE_KILL_WINWS),
+        remove = with_crlf(SERVICE_REMOVE_FOR_TESTS),
+        test = test,
+    ))
 }
 
 fn read_installed_strategy_blocking() -> Result<Option<String>, String> {
@@ -1866,15 +1916,16 @@ fn run_service_autoinstall_blocking(
         return Err("Не выбрана стратегия для установки".into());
     }
 
-    let mut body = build_service_install_body(version_path, strategy);
     let test_paths = if with_tests {
         Some(zapret_tests_paths()?)
     } else {
         None
     };
-    if let Some((input, stdout, stderr, code)) = &test_paths {
-        body.push_str(&build_service_test_body(input, stdout, stderr, code));
-    }
+    let body = if let Some((input, stdout, stderr, code)) = &test_paths {
+        build_service_reinstall_test_body(version_path, strategy, input, stdout, stderr, code)
+    } else {
+        build_service_install_body(version_path, strategy)
+    };
 
     let result = (|| {
         run_elevated_script(&body)?;
@@ -7165,6 +7216,36 @@ mod service_install_tests {
         // Game Filter подставляется в аргументы ровно этими переменными, а выставляет их
         // только :game_switch_status. Без вызова порты выйдут пустыми и служба упадёт.
         assert!(body.contains("call :game_switch_status"));
+    }
+
+    #[test]
+    fn reinstall_test_body_removes_service_before_tests_and_restores_it_after() {
+        let body = build_service_reinstall_test_body(
+            r"C:\Zapret Test",
+            "general (ALT11)",
+            Path::new(r"C:\Temp\in"),
+            Path::new(r"C:\Temp\out"),
+            Path::new(r"C:\Temp\err"),
+            Path::new(r"C:\Temp\code"),
+        );
+        let install_at = body.find("zt_autoinstall").expect("install");
+        let remove_at = body.find("& sc.exe delete zapret").expect("remove");
+        let test_at = body.find("test zapret.ps1").expect("test");
+        let finally_at = body[test_at..]
+            .find("} finally {")
+            .map(|i| i + test_at)
+            .expect("finally");
+        let restore_at = body[finally_at..]
+            .find("& $runInstall")
+            .map(|i| i + finally_at)
+            .expect("restore");
+        assert!(install_at < remove_at);
+        assert!(remove_at < test_at);
+        assert!(test_at < finally_at);
+        assert!(finally_at < restore_at);
+        assert!(body.contains("$dir = 'C:\\Zapret Test'"));
+        // Установка должна вызываться дважды: до тестов и в finally.
+        assert_eq!(body.matches("& $runInstall").count(), 2);
     }
 
     #[test]

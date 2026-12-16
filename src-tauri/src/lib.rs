@@ -3695,7 +3695,9 @@ fn restore_clipboard(saved: SavedClipboard) {
             return;
         }
         if !restore_keeps_ours(saved.ours.as_deref(), &win_clipboard::read_text()) {
-            switcher_log("clipboard: буфер перехвачен другим приложением, прежний текст не возвращаем");
+            switcher_log(
+                "clipboard: буфер перехвачен другим приложением, прежний текст не возвращаем",
+            );
             return;
         }
         match restore_action(&saved.previous) {

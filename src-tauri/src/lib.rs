@@ -1,4 +1,4 @@
-use serde::{Deserialize, Serialize};
+﻿use serde::{Deserialize, Serialize};
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -488,12 +488,7 @@ fn restore_trash_file(
     }
     require_plain_file_name(&original_name)?;
     let trash_file = Path::new(&root_path).join("zapret_trash").join(&trash_id);
-    let p1 = Path::new(&version_path).join("lists").join(&original_name);
-    let p2 = Path::new(&version_path)
-        .join("zapret-data")
-        .join("lists")
-        .join(&original_name);
-    let target = if p1.exists() { p1 } else { p2 };
+    let target = list_file_path(&version_path, &original_name);
 
     if let Some(parent) = target.parent() {
         if !parent.exists() {
@@ -583,12 +578,7 @@ async fn sync_github(
         return Err("Download failed".into());
     }
     let downloaded_text = res.text().await.map_err(|e| e.to_string())?;
-    let p1 = Path::new(&version_path).join("lists").join(&file_name);
-    let p2 = Path::new(&version_path)
-        .join("zapret-data")
-        .join("lists")
-        .join(&file_name);
-    let target = if p1.exists() { p1 } else { p2 };
+    let target = list_file_path(&version_path, &file_name);
     let existing_text = if target.exists() {
         fs::read_to_string(&target).unwrap_or_default()
     } else {
@@ -1561,8 +1551,8 @@ pub(crate) use switcher::{
 };
 mod win_cmd;
 pub(crate) use versions::{
-    is_winws_exe, merge_text, read_list_file, read_list_files, scan_versions, split_zapret_line,
-    write_list_file,
+    is_winws_exe, list_file_path, merge_text, read_list_file, read_list_files, scan_versions,
+    split_zapret_line, write_list_file,
 };
 
 pub(crate) use logs::{install_panic_hook, switcher_log};

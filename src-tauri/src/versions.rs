@@ -176,15 +176,34 @@ pub(crate) async fn read_list_files(version_path: String) -> Result<Vec<FileInfo
     .map_err(|e| e.to_string())?
 }
 
+/// Путь файла списка: `lists/` или `zapret-data/lists/`.
+///
+/// Существующий файл остаётся там, где лежит. Новый файл создаётся в той
+/// папке, которая уже есть у версии (раньше новый файл всегда уходил в
+/// `zapret-data/lists/`, даже если сборка использует `lists/`).
+pub(crate) fn list_file_path(version_path: &str, file_name: &str) -> std::path::PathBuf {
+    let root = Path::new(version_path);
+    let lists = root.join("lists");
+    let data_lists = root.join("zapret-data").join("lists");
+    let in_lists = lists.join(file_name);
+    if in_lists.exists() {
+        return in_lists;
+    }
+    let in_data = data_lists.join(file_name);
+    if in_data.exists() {
+        return in_data;
+    }
+    if lists.exists() || !data_lists.exists() {
+        in_lists
+    } else {
+        in_data
+    }
+}
+
 #[tauri::command]
 pub(crate) fn read_list_file(version_path: String, file_name: String) -> Result<String, String> {
     require_plain_file_name(&file_name)?;
-    let p1 = Path::new(&version_path).join("lists").join(&file_name);
-    let p2 = Path::new(&version_path)
-        .join("zapret-data")
-        .join("lists")
-        .join(&file_name);
-    let target = if p1.exists() { p1 } else { p2 };
+    let target = list_file_path(&version_path, &file_name);
     fs::read_to_string(target).map_err(|e| e.to_string())
 }
 
@@ -197,12 +216,7 @@ pub(crate) fn write_list_file(
 ) -> Result<String, String> {
     require_plain_file_name(&file_name)?;
     require_inside_root(Path::new(&root_path), Path::new(&version_path))?;
-    let p1 = Path::new(&version_path).join("lists").join(&file_name);
-    let p2 = Path::new(&version_path)
-        .join("zapret-data")
-        .join("lists")
-        .join(&file_name);
-    let target = if p1.exists() { p1 } else { p2 };
+    let target = list_file_path(&version_path, &file_name);
 
     if !target.exists() {
         if let Some(parent) = target.parent() {
@@ -478,4 +492,37 @@ pub(crate) fn consolidate_subdomains(content: String) -> Result<(String, usize),
         out.join("\n") + "\n"
     };
     Ok((text, removed))
+}
+
+#[cfg(test)]
+mod list_path_tests {
+    use super::*;
+
+    #[test]
+    fn list_file_path_uses_existing_or_present_lists_dir() {
+        let base = std::env::temp_dir().join(format!("zapret-lists-path-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+
+        let v1 = base.join("v1");
+        fs::create_dir_all(v1.join("lists")).unwrap();
+        let classic = v1.to_string_lossy().to_string();
+        assert_eq!(
+            list_file_path(&classic, "new.txt"),
+            v1.join("lists").join("new.txt")
+        );
+
+        let v2 = base.join("v2");
+        fs::create_dir_all(v2.join("zapret-data").join("lists")).unwrap();
+        let data = v2.to_string_lossy().to_string();
+        assert_eq!(
+            list_file_path(&data, "new.txt"),
+            v2.join("zapret-data").join("lists").join("new.txt")
+        );
+        let old = v2.join("zapret-data").join("lists").join("old.txt");
+        fs::write(&old, "x").unwrap();
+        fs::create_dir_all(v2.join("lists")).unwrap();
+        assert_eq!(list_file_path(&data, "old.txt"), old);
+
+        let _ = fs::remove_dir_all(&base);
+    }
 }

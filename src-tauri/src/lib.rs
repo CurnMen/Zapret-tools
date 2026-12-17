@@ -937,10 +937,16 @@ fn create_start_menu_shortcut() -> Result<(), String> {
     );
     let mut command = Command::new("powershell");
     hide_console(&mut command);
-    command
+    let status = command
         .args(["-NoProfile", "-Command", &ps_script])
         .status()
         .map_err(|e| e.to_string())?;
+    if !status.success() {
+        return Err(format!(
+            "Не удалось создать ярлык (код {})",
+            status.code().unwrap_or(-1)
+        ));
+    }
     Ok(())
 }
 

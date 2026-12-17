@@ -286,10 +286,11 @@ fn runtime() -> CliResult<tokio::runtime::Runtime> {
 
 fn cmd_status(args: &Args) -> CliResult<Output> {
     let config = read_config();
-    let root = match &config.root_path {
-        Some(root) => Some(PathBuf::from(root)),
-        None => args.value("root").map(PathBuf::from),
-    };
+    // `--root` важнее конфига — так же, как в `resolve_root` для других команд.
+    let root = args
+        .value("root")
+        .map(PathBuf::from)
+        .or_else(|| config.root_path.as_deref().map(PathBuf::from));
 
     let versions = match &root {
         Some(root) => crate::scan_versions(root.to_string_lossy().to_string()).unwrap_or_default(),

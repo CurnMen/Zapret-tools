@@ -381,6 +381,9 @@
     const selected = await open({ directory: true, multiple: false, title: 'Выберите папку Zapret' });
     if (selected) {
       state.rootPath = selected;
+      // Другой корень: прежняя активная версия к нему не относится, иначе
+      // списки и служба работали бы с папкой из старого корня.
+      state.activeVersion = null;
       $id('rootStatus').textContent = selected;
       $id('rootBar').classList.add('connected');
       $id('quickActions').style.display = 'flex';
@@ -421,6 +424,12 @@
       strategies.forEach(s => { const opt = document.createElement('option'); opt.value = s; opt.textContent = s; select.appendChild(opt); });
 
       loadListsTab();
+    } else {
+      // В выбранной папке нет версий Zapret: не оставляем старую подпись.
+      $id('activeVersionBadge').style.display = 'none';
+      $id('activeVersionText').textContent = 'Версия не выбрана';
+      $id('listsContent').style.display = 'none';
+      await persistConfig();
     }
     renderVersions();
   }

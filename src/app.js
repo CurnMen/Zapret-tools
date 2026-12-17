@@ -2517,6 +2517,9 @@
   function renderBlockcheckStrategies(strategies) {
     const log = $id('versionsLog');
     if (!log) return;
+    // Версия на момент показа: после переключения версии стратегия
+    // должна сохраниться в ту сборку, для которой её нашли.
+    const versionPath = state.activeVersion?.path;
     logTo(log, `Найдено стратегий: ${strategies.length}`, 'ok');
 
     strategies.slice(0, 10).forEach((command, index) => {
@@ -2530,9 +2533,10 @@
       button.className = 'btn btn-secondary btn-sm';
       button.textContent = 'Сохранить .bat';
       button.onclick = async () => {
+        if (!versionPath) return showToast('Сначала выберите активную версию', 'error');
         try {
           const path = await invoke('save_blockcheck_strategy', {
-            versionPath: state.activeVersion.path,
+            versionPath,
             name: `blockcheck-${index + 1}`,
             command
           });

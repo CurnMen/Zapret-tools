@@ -1020,7 +1020,15 @@
     const isIp = state.currentListFile.toLowerCase().includes('ipset');
 
     $id('fileLog').innerHTML = '';
-    const [cleanedText, errors, removedCount] = await invoke('clean_and_validate', { content, isIpList: isIp });
+    let result;
+    try {
+      result = await invoke('clean_and_validate', { content, isIpList: isIp });
+    } catch (e) {
+      logTo($id('fileLog'), 'Ошибка очистки: ' + e, 'err');
+      showToast('Ошибка очистки списка: ' + e, 'error');
+      return;
+    }
+    const [cleanedText, errors, removedCount] = result;
 
     $id('fileContent').value = cleanedText;
     updateFileStats();
@@ -1133,8 +1141,17 @@
     const input = $id('quickInput');
     const raw = input.value.trim();
     if (!raw) return;
+    if (!state.currentListFile) return showToast('Сначала выберите файл в левой панели.', 'info');
 
-    const [valid, invalid, converted] = await invoke('smart_parse_domains', { input: raw });
+    let parsed;
+    try {
+      parsed = await invoke('smart_parse_domains', { input: raw });
+    } catch (e) {
+      logTo($id('fileLog'), 'Ошибка разбора: ' + e, 'err');
+      showToast('Ошибка разбора доменов: ' + e, 'error');
+      return;
+    }
+    const [valid, invalid, converted] = parsed;
 
     const textarea = $id('fileContent');
     let lines = textarea.value.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
@@ -1182,7 +1199,15 @@
   let oldDir = null, newDir = null;
   $id('pickOld').onclick = async () => { oldDir = await open({ directory: true }); if (oldDir) $id('oldName').textContent = oldDir; $id('mergeBtn').disabled = !(oldDir && newDir); };
   $id('pickNew').onclick = async () => { newDir = await open({ directory: true }); if (newDir) $id('newName').textContent = newDir; $id('mergeBtn').disabled = !(oldDir && newDir); };
-  $id('mergeBtn').onclick = async () => { if(!oldDir || !newDir) return; await invoke('merge_folders', { src: oldDir, dst: newDir }); logTo($id('log'), 'Папки объединены', 'ok'); };
+  $id('mergeBtn').onclick = async () => {
+    if (!oldDir || !newDir) return;
+    try {
+      await invoke('merge_folders', { src: oldDir, dst: newDir });
+      logTo($id('log'), 'Папки объединены', 'ok');
+    } catch (e) {
+      showToast('Не удалось объединить папки: ' + e, 'error');
+    }
+  };
 
   function renderVersions() {
     if (!$id('versionsList')) return;

@@ -445,6 +445,21 @@ impl Drop for SwitcherStartedGuard {
     }
 }
 
+/// Начальное состояние CapsLock: если он был включён до запуска свитчера,
+/// иначе регистр записанных слов и Double Shift считались бы неверно.
+#[cfg(windows)]
+fn initial_caps_lock() -> bool {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_CAPITAL};
+
+    // SAFETY: GetKeyState только читает состояние клавиши.
+    unsafe { (GetKeyState(VK_CAPITAL.0 as i32) & 1) != 0 }
+}
+
+#[cfg(not(windows))]
+fn initial_caps_lock() -> bool {
+    false
+}
+
 fn run_switcher_listener(shared: Arc<Mutex<SwitcherState>>, app: tauri::AppHandle) {
     use rdev::{EventType, Key};
 
@@ -460,7 +475,7 @@ fn run_switcher_listener(shared: Arc<Mutex<SwitcherState>>, app: tauri::AppHandl
     let mut meta_down = false;
     // CapsLock учитывается только при выборе регистра буквы, но не как
     // триггер перевода: свитчер реагирует на слова и Double Shift.
-    let mut caps_lock = false;
+    let mut caps_lock = initial_caps_lock();
 
     // Последнее завершённое слово (после пробела) — для Double Shift.
     let mut last_word: Option<String> = None;

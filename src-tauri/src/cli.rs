@@ -100,7 +100,12 @@ impl Args {
             }
             if let Some(rest) = item.strip_prefix("--") {
                 if let Some((key, value)) = rest.split_once('=') {
-                    if !VALUE_OPTIONS.contains(&key) && !BOOLEAN_OPTIONS.contains(&key) {
+                    if BOOLEAN_OPTIONS.contains(&key) {
+                        return Err(CliError::Usage(format!(
+                            "Опция --{key} не принимает значения"
+                        )));
+                    }
+                    if !VALUE_OPTIONS.contains(&key) {
                         return Err(CliError::Usage(format!("Неизвестная опция: --{key}")));
                     }
                     flags.push((key.to_string(), Some(value.to_string())));
@@ -629,6 +634,12 @@ mod args_tests {
         let args = Args::parse(&strings(&["status", r"--root=E:\zapret", "--raw"])).expect("parse");
         assert_eq!(args.value("root"), Some(r"E:\zapret"));
         assert!(args.has("raw"));
+    }
+
+    #[test]
+    fn boolean_flag_rejects_value() {
+        let err = Args::parse(&strings(&["get", "domains.txt", "--raw=1"])).err();
+        assert!(matches!(err, Some(CliError::Usage(message)) if message.contains("--raw")));
     }
 
     #[test]

@@ -68,6 +68,37 @@
   // без пересчёта отступ под панель остался бы от прежней раскладки.
   window.addEventListener('resize', syncLogDrawerSpace);
 
+  // Второстепенные настройки службы (фильтры, порты, YouTube WS, обновления)
+  // свёрнуты, чтобы редактор списков получал больше места. Краткое состояние
+  // остаётся видно в строке-сводке.
+  const EXTRA_SETTINGS_KEY = 'zapretTools.serviceSettingsOpen';
+  function setExtraSettingsOpen(open) {
+    const panel = $id('extraSettings');
+    const toggle = $id('extraSettingsToggle');
+    if (!panel || !toggle) return;
+    panel.hidden = !open;
+    toggle.setAttribute('aria-expanded', String(open));
+    try { localStorage.setItem(EXTRA_SETTINGS_KEY, open ? '1' : '0'); } catch {}
+  }
+  function updateServiceSettingsSummary() {
+    const summary = $id('extraSettingsSummary');
+    if (!summary) return;
+    const parts = [];
+    const game = $id('toggleGame');
+    if (game) parts.push('Game Filter ' + (game.checked ? 'вкл' : 'выкл'));
+    const ipset = $id('ipsetState');
+    if (ipset && ipset.value) parts.push('IPSet ' + (typeof IPSET_LABELS !== 'undefined' && IPSET_LABELS[ipset.value] || ipset.value));
+    const ws = $id('youtubeWsMode');
+    if (ws && ws.value) parts.push('YouTube WS ' + ws.value);
+    summary.textContent = parts.join(' · ');
+  }
+  $id('extraSettingsToggle').onclick = () => setExtraSettingsOpen($id('extraSettings').hidden);
+  (function initExtraSettings() {
+    let open = false;
+    try { open = localStorage.getItem(EXTRA_SETTINGS_KEY) === '1'; } catch {}
+    setExtraSettingsOpen(open);
+  })();
+
   function logTo(el, msg, cls) {
     if (!el) return;
     const d = document.createElement('div');
@@ -598,6 +629,7 @@
     $id('gameFilterUdp').classList.remove('is-invalid');
     updateGameFilterMode();
     setGameFilterPortsVisible(enabled);
+    updateServiceSettingsSummary();
   }
 
   $id('toggleGame').onchange = async (e) => {
@@ -609,8 +641,10 @@
       // Файл не записался — возвращаем тумблер в прежнее положение.
       e.target.checked = !enabled;
       setGameFilterPortsVisible(!enabled);
+      updateServiceSettingsSummary();
       return;
     }
+    updateServiceSettingsSummary();
     offerServiceReinstall(
       'Game Filter ' + (enabled ? 'включён' : 'выключен') + '. Применится после переустановки службы.'
     );
@@ -651,6 +685,7 @@
     select.disabled = false;
     // Rust отвечает строкой режима; файла нет — вернётся ws-disorder.
     select.value = await invoke('get_youtube_ws_mode', { versionPath: state.activeVersion.path });
+    updateServiceSettingsSummary();
   }
 
   $id('youtubeWsMode').onchange = async (e) => {
@@ -658,6 +693,7 @@
     const mode = e.target.value;
     try {
       await invoke('set_youtube_ws_mode', { versionPath: state.activeVersion.path, mode });
+      updateServiceSettingsSummary();
       offerServiceReinstall('YouTube WS: ' + mode + '. Применится после переустановки службы.');
     } catch (err) {
       showToast('Не удалось сохранить YouTube WS: ' + err, 'error');
@@ -686,6 +722,7 @@
     const current = IPSET_LABELS[value] ? value : 'none';
     select.value = current;
     select.dataset.previous = current;
+    updateServiceSettingsSummary();
   }
 
   $id('ipsetState').onchange = async (e) => {
@@ -706,6 +743,7 @@
       showToast('Не удалось изменить IPSet: ' + err, 'error');
     } finally {
       select.disabled = !state.activeVersion;
+      updateServiceSettingsSummary();
     }
   };
 
@@ -748,7 +786,6 @@
 
   async function loadListsTab() {
     if (!state.activeVersion) return;
-    $id('listsActiveVersion').textContent = state.activeVersion.name;
     try {
       const files = await invoke('read_list_files', { versionPath: state.activeVersion.path });
       // После смены версии выбранный файл мог остаться от старой: его нет
@@ -776,6 +813,7 @@
       if (!state.currentListFile) {
         $id('currentFileName').textContent = 'Файл не выбран';
         $id('fileContent').value = '';
+        $id('fileContent').placeholder = 'Выберите файл в левой панели';
         $id('lineNumbers').innerHTML = '1';
         $id('fileStats').textContent = 'Строк: 0';
       }
@@ -787,6 +825,7 @@
   async function selectListFile(filename) {
     state.currentListFile = filename;
     $id('currentFileName').textContent = filename;
+    $id('fileContent').placeholder = 'Содержимое файла';
     if ($id('fileLog')) $id('fileLog').innerHTML = '';
 
     $id('editorContainer').classList.remove('has-error');
@@ -1174,6 +1213,13 @@
     if (invalid.length > 0) logTo($id('fileLog'), `Пропущено невалидных: ${invalid.length} (${invalid.join(', ')})`, 'err');
   };
 
+  $id('quickInput').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      $id('quickAddBtn').click();
+    }
+  });
+
   const saveFileBtn = $id('saveFileBtn');
   if (saveFileBtn) {
     saveFileBtn.onclick = async () => {
@@ -1194,6 +1240,12 @@
       } catch(e) { logTo($id('fileLog'), 'Ошибка: ' + e, 'err'); }
       finally { saveFileBtn.disabled = false; }
     };
+    window.addEventListener('keydown', (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+        e.preventDefault();
+        if (!saveFileBtn.disabled) saveFileBtn.click();
+      }
+    });
   }
 
   let oldDir = null, newDir = null;

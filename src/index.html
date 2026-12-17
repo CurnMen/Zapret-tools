@@ -92,6 +92,12 @@
     .updates-row .switch span:last-child { white-space: nowrap; }
     .bar-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
     .quick-actions { display: flex; align-items: center; gap: 8px; }
+    .settings-toggle { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 36px; padding: 6px 12px; border: 0; border-top: 1px solid var(--line); background: transparent; color: var(--text-2); font: 500 12px/18px var(--font-ui); text-align: left; cursor: pointer; transition: background 140ms var(--ease), color 140ms var(--ease); }
+    .settings-toggle:hover { background: var(--surface-raised); color: var(--text); }
+    .settings-toggle .icon { width: 14px; height: 14px; color: var(--text-3); transition: transform 160ms var(--ease); }
+    .settings-toggle[aria-expanded="false"] .settings-chevron { transform: rotate(-90deg); }
+    .settings-summary { margin-left: auto; min-width: 0; font: 400 11px/16px var(--font-mono); color: var(--text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .extra-settings > .status-row:first-child { border-top: 0; }
 
     /* Game Filter: порты service.bat */
     .filter-ports { display: none; column-gap: 14px; row-gap: 8px; }
@@ -183,8 +189,6 @@
     .switch input:focus-visible + .switch-track { outline: 2px solid var(--accent); outline-offset: 2px; }
 
     /* Lists tab */
-    .lists-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex: none; flex-wrap: wrap; min-height: 20px; margin-bottom: 12px; }
-    .active-version { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
     .mono-value { font: 400 12px/18px var(--font-mono); color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .lists-layout { display: flex; align-items: stretch; gap: 16px; flex: 1 1 auto; min-height: 0; }
     .sidebar { flex: 0 0 264px; display: flex; flex-direction: column; gap: 12px; min-width: 0; min-height: 0; }
@@ -538,6 +542,13 @@
       </div>
     </div>
 
+    <button id="extraSettingsToggle" class="settings-toggle" type="button" aria-expanded="false" aria-controls="extraSettings">
+      <svg class="icon settings-chevron"><use href="#i-chevron-down"></use></svg>
+      <span>Настройки службы</span>
+      <span class="settings-summary" id="extraSettingsSummary"></span>
+    </button>
+    <div id="extraSettings" class="extra-settings" hidden>
+
     <div class="filter-bar status-row" id="filterBar" style="display:none;">
       <div class="status-inline">
         <span class="meta-label">Фильтры</span>
@@ -612,6 +623,7 @@
         <span>Авто-проверка Zapret Tools</span>
       </label>
     </div>
+    </div>
   </div>
 
   <div class="tabs" role="tablist" aria-label="Разделы">
@@ -651,12 +663,6 @@
 
   <div id="tab-lists" class="tab-content active" role="tabpanel">
     <div id="listsContent" style="display:none;">
-      <div class="lists-toolbar">
-        <div class="active-version">
-          <span class="meta-label">Активная версия</span>
-          <span class="mono-value" id="listsActiveVersion">—</span>
-        </div>
-      </div>
       <div class="lists-layout">
         <aside class="sidebar">
           <div class="file-list" id="fileList" aria-label="Файлы списков"></div>
@@ -694,7 +700,7 @@
           </div>
 
           <div class="input-group">
-            <input class="input" type="text" id="quickInput" placeholder="Домены или IP, можно списком">
+            <input class="input" type="text" id="quickInput" placeholder="Домены или IP, можно списком (Enter — добавить)">
             <button id="quickAddBtn" class="btn btn-secondary" type="button">
               <svg class="icon"><use href="#i-plus"></use></svg>
               Добавить
@@ -731,7 +737,7 @@
                 Проверить доступность
               </button>
             </div>
-            <button id="saveFileBtn" class="btn btn-primary" type="button">
+            <button id="saveFileBtn" class="btn btn-primary" type="button" title="Сохранить файл (Ctrl+S)">
               <svg class="icon"><use href="#i-save"></use></svg>
               Сохранить файл
             </button>

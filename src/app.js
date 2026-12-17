@@ -389,7 +389,11 @@
       $id('quickActions').style.display = 'flex';
       $id('connectRootLabel').textContent = 'Сменить папку';
       $id('filterBar').style.display = 'flex';
-      await scanVersions(null);
+      try {
+        await scanVersions(null);
+      } catch (e) {
+        showToast('Не удалось прочитать папку Zapret: ' + e, 'error');
+      }
     }
   };
 
@@ -1202,7 +1206,14 @@
     });
   }
 
-  window.activate = async (name) => { state.activeVersion = state.versions.find(v => v.name === name); await scanVersions(name); };
+  window.activate = async (name) => {
+    state.activeVersion = state.versions.find(v => v.name === name);
+    try {
+      await scanVersions(name);
+    } catch (e) {
+      showToast('Не удалось переключить версию: ' + e, 'error');
+    }
+  };
 
   const updateZapretBtn = $id('updateZapretBtn');
   let zapretUpdateNotified = null;

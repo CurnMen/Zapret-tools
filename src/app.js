@@ -142,6 +142,8 @@
       action.textContent = options.actionLabel;
       action.addEventListener('click', (event) => {
         event.stopPropagation();
+        // Повторный клик до удаления тоста не должен запускать действие дважды.
+        if (toast.classList.contains('is-leaving')) return;
         dismissToast(toast, 'action');
         options.onAction();
       });
@@ -2894,12 +2896,17 @@
   });
 
   let confirmResolve = null;
+  let confirmKeyHandler = null;
 
   function showConfirm(message) {
     return new Promise((resolve) => {
       // Второй запрос поверх открытого окна: прежний считаем отменённым,
       // иначе его обработчик ждал бы ответа вечно.
       if (confirmResolve) confirmResolve(false);
+      if (confirmKeyHandler) {
+        document.removeEventListener('keydown', confirmKeyHandler);
+        confirmKeyHandler = null;
+      }
       confirmResolve = resolve;
 
       const modal = $id('customConfirm');
@@ -2914,9 +2921,21 @@
 
       const close = (result) => {
         modal.classList.remove('is-open');
+        if (confirmKeyHandler === onKey) {
+          document.removeEventListener('keydown', onKey);
+          confirmKeyHandler = null;
+        }
         if (confirmResolve === resolve) confirmResolve = null;
         resolve(result);
       };
+      const onKey = (event) => {
+        if (event.key === 'Escape') {
+          event.preventDefault();
+          close(false);
+        }
+      };
+      confirmKeyHandler = onKey;
+      document.addEventListener('keydown', onKey);
 
       btnYes.onclick = () => close(true);
       btnNo.onclick = () => close(false);

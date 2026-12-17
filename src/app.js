@@ -432,8 +432,12 @@
   $id('connectRootBtn').addEventListener('contextmenu', async (e) => {
     e.preventDefault();
     if (await showConfirm('Добавить ярлык Zapret Tools в меню Пуск?')) {
-      await invoke('create_start_menu_shortcut');
-      showToast('Ярлык создан. Ищите в меню Пуск.', 'success');
+      try {
+        await invoke('create_start_menu_shortcut');
+        showToast('Ярлык создан. Ищите в меню Пуск.', 'success');
+      } catch (e) {
+        showToast('Не удалось создать ярлык: ' + e, 'error');
+      }
     }
   });
 

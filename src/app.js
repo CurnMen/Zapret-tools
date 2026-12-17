@@ -748,6 +748,12 @@
     $id('listsActiveVersion').textContent = state.activeVersion.name;
     try {
       const files = await invoke('read_list_files', { versionPath: state.activeVersion.path });
+      // После смены версии выбранный файл мог остаться от старой: его нет
+      // в новом списке, а редактор и «Сохранить» работали бы с чужим именем.
+      if (state.currentListFile && !files.some(f => f.name === state.currentListFile)) {
+        state.currentListFile = null;
+        listFileRequest += 1;
+      }
       $id('fileList').innerHTML = files.map(f => {
         const isU = f.name.includes('-user');
         return `<button class="file-btn ${f.name === state.currentListFile ? 'active' : ''} ${isU ? 'user-file' : ''}" data-file="${escapeHtml(f.name)}">

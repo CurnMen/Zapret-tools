@@ -59,7 +59,7 @@ Zapret (Flowseal). Tauri 2 + Rust, фронтенд — HTML/CSS и отдель
 
 ## 2. Карта кода
 
-### `src-tauri/src/lib.rs` (~6450 строк) — свитчер, конфиг, blockcheck
+### `src-tauri/src/lib.rs` (~5240 строк) — свитчер, конфиг, общие помощники
 
 Разделы помечены маркерами `// ---------- Имя ----------` (номера строк на 21.11.2026,
 после правок они плывут — ищи по маркеру или по имени функции):
@@ -71,9 +71,9 @@ Zapret (Flowseal). Tauri 2 + Rust, фронтенд — HTML/CSS и отдель
 | Свитчер раскладки (хук, словари, подавление) | `run_switcher_listener`, `start_switcher_thread` |
 | hosts и авто-обновление hosts | модуль `hosts.rs`: `read_hosts`, `update_hosts`, `auto_update_hosts`, `hosts_file_path`, `split_hosts_entries`, `apply_auto_hosts_block` |
 | Встроенные тесты Zapret | `// ---------- Встроенные тесты Zapret ----------` |
-| Blockcheck | `// ---------- Blockcheck ----------` |
+| Blockcheck | модуль `blockcheck.rs`: `run_blockcheck`, `save_blockcheck_strategy`, `run_blockcheck_worker`, `extract_blockcheck_strategies`, `hosts_blocks_youtube`, `format_environment_diagnostics` |
 | Инструменты (`.exe` в папке версии) | `// ---------- Инструменты ----------` |
-| Тесты | модули `game_filter_tests`, `service_flags_tests`, `switcher_tests`, `blockcheck_parser_tests`, `clipboard_restore_tests`, `double_shift_tests`, `security_helpers_tests`, `hosts_temp_file_tests` |
+| Тесты | модули `game_filter_tests`, `service_flags_tests`, `switcher_tests`, `clipboard_restore_tests`, `double_shift_tests`, `security_helpers_tests`, `hosts_temp_file_tests`; `blockcheck_parser_tests` переехал в `blockcheck.rs` |
 
 Ключевые функции свитчера:
 
@@ -109,6 +109,17 @@ DNS/DoH и блокировка QUIC. Адаптеры и их DNS читают�
 (`system_adapters`), состояние правила — через COM `INetFwPolicy2`
 (`firewall_rule_enabled`). Пути через PowerShell оставлены резервными
 (`list_network_interfaces_blocking`, `get_dns_state_blocking`, `get_quic_block_state_blocking`).
+
+### `src-tauri/src/blockcheck.rs` (~1250 строк) — blockcheck и диагностика окружения
+
+Вынесено из `lib.rs` следом за `hosts.rs` вместе с тестами `blockcheck_parser_tests`.
+Содержит `BlockcheckReport`, `BlockcheckJob`, `BlockcheckWorkerResult`, разбор .bat
+(`logical_bat_lines`, `bat_variables`, `extract_winws_invocation`), проверку стратегий
+(`run_strategy_blockcheck`, `probe_strategy`, `ipv4_first`), запуск blockcheck
+(`run_blockcheck`, `run_blockcheck_worker`, `save_blockcheck_strategy`) и диагностику
+окружения (`EnvironmentChecks`, `collect_environment_checks`, `hosts_blocks_youtube`,
+`format_environment_diagnostics`). Команды зарегистрированы как `blockcheck::*`;
+`run_blockcheck_worker` открыт наружу для `main.rs`.
 
 ### `src-tauri/src/hosts.rs` (~345 строк) — hosts и авто-обновление hosts
 
@@ -347,7 +358,7 @@ HTML и CSS в `index.html`, скрипт — отдельный `app.js` (`<scr
 |---|---|
 | ~~Настройка «проверять обновления» мертва~~ | Решено: `auto_check_updates` управляет фоновой проверкой (`plugin:updater|check` через `scheduleAppUpdateCheck`), эндпоинт — `releases/latest/download/latest.json` репозитория `CurnMen/Zapret-tools`. Установка обновления автоматически не выполняется — показывается только уведомление |
 | ~~Вкладка «Сеть» медленная~~ | Решено в `64ffcd9`: IP Helper + COM, три запроса ~0,04 с (было 8,6 с). Резервные пути через PowerShell остались |
-| `lib.rs` всё ещё ~6450 строк (16.12.2026) | Разбиение идёт: `logs`, `win_cmd`, `network`, `versions.rs` (версии и списки, −475 строк), `hosts.rs` (hosts и авто-обновление, −330 строк). Разбиение продолжаем: по одному модулю за коммит, `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test --lib` (72) после каждого шага. Порядок по возрастанию риска: `blockcheck.rs`, затем `switcher.rs` (хук и правка) последним. Перенос — только движение кода: поведение и число тестов не меняются; если модуль требует правки API или ломает тест, шаг останавливаем и разбираем отдельно |
+| `lib.rs` всё ещё ~5240 строк (16.12.2026) | Разбиение идёт: `logs`, `win_cmd`, `network`, `versions.rs` (версии и списки, −475 строк), `hosts.rs` (hosts и авто-обновление, −330 строк), `blockcheck.rs` (blockcheck и диагностика, −1230 строк вместе с тестами). Разбиение продолжаем: по одному модулю за коммит, `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test --lib` (72) после каждого шага. Остался последний шаг: `switcher.rs` (хук и правка). Перенос — только движение кода: поведение и число тестов не меняются; если модуль требует правки API или ломает тест, шаг останавливаем и разбираем отдельно |
 | GUI не тестируется агентом | Окно Tauri недоступно обычному браузеру. Запуск можно проверить через WebView2 CDP: `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9222`, затем `curl http://127.0.0.1:9222/json`. Клики, свитчер и UAC — руками |
 | ~~Updater не настроен~~ | Решено: плагин подключён, эндпоинт и pubkey настоящие, обновления в `latest.json` подписаны; фронтенд проверяет версию и показывает тост |
 
@@ -421,3 +432,4 @@ HTML и CSS в `index.html`, скрипт — отдельный `app.js` (`<scr
 | 2026-12-16 | 1.3.4 | В AGENTS.md добавлено правило: перед пушем прогонять `cargo fmt --check` и `cargo clippy --all-targets -- -D warnings`, чтобы CI не падал на шаге Format | `AGENTS.md` | проверки: fmt, clippy, тесты |
 | 2026-12-16 | 1.3.4 | `lib.rs` разбит: сканирование версий и списки вынесены в `versions.rs` (`VersionInfo`, `FileInfo`, `scan_versions`, `read_list_files`/`read_list_file`/`write_list_file`, `merge_text`, `split_zapret_line`, `validate_list`, `smart_parse_domains`, `clean_and_validate`, `consolidate_subdomains`, `domain_regex`). Только движение кода: команды в `generate_handler!` идут как `versions::*`, имена прокинуты через `pub(crate) use`; поведение и число тестов не менялись | `src-tauri/src/lib.rs`, `src-tauri/src/versions.rs`, `AGENTS.md` | `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test --lib` (72) |
 | 2026-12-16 | 1.3.4 | `lib.rs` разбит дальше: hosts и авто-обновление hosts вынесены в `hosts.rs` (`HostsState`, `hosts_file_path`, `split_hosts_entries`, `validate_hosts_entry`, `read_hosts`, `update_hosts`, `sanitize_auto_hosts`, `apply_auto_hosts_block`, `auto_update_hosts`). Только движение кода: команды в `generate_handler!` идут как `hosts::*`, тесты hosts берут помощники из `crate::hosts`, число тестов не изменилось | `src-tauri/src/lib.rs`, `src-tauri/src/hosts.rs`, `AGENTS.md` | `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test --lib` (72) |
+| 2026-12-16 | 1.3.4 | `lib.rs` разбит дальше: blockcheck и диагностика окружения вынесены в `blockcheck.rs` вместе с тестами `blockcheck_parser_tests` (`BlockcheckReport`, разбор .bat, `run_strategy_blockcheck`, `run_blockcheck`, `run_blockcheck_worker`, `save_blockcheck_strategy`, `EnvironmentChecks`, `hosts_blocks_youtube`). Только движение кода: команды в `generate_handler!` идут как `blockcheck::*`, `run_blockcheck_worker` открыт для `main.rs`, `is_running_as_admin` стал `pub(crate)`; число тестов не изменилось | `src-tauri/src/lib.rs`, `src-tauri/src/blockcheck.rs`, `AGENTS.md` | `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test --lib` (72) |

@@ -417,6 +417,9 @@
       await syncYoutubeWsMode();
       await syncIpsetState();
       await syncZapretUpdates();
+      // Папка могла быть выбрана уже после старта: без этого проверка
+      // обновлений Zapret для неё так и не запускалась.
+      scheduleZapretUpdateCheck();
 
       const select = $id('strategySelect');
       select.innerHTML = '<option value="">Стратегия не выбрана</option>';

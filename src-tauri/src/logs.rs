@@ -62,7 +62,12 @@ fn log_timestamp() -> String {
 
 #[cfg(not(windows))]
 fn log_timestamp() -> String {
-    format!("{}", now_ms())
+    use std::time::{SystemTime, UNIX_EPOCH};
+    let millis = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_millis())
+        .unwrap_or_default();
+    millis.to_string()
 }
 
 /// Переименовывает лог в `.log.1`, когда он перерос порог.

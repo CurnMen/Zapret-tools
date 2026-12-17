@@ -1402,7 +1402,7 @@
     } finally {
       if (reinstallServiceBtn) reinstallServiceBtn.disabled = false;
       if (spinner) spinner.hidden = true;
-      if (label) label.textContent = 'Переустановить службу и проверить';
+      if (label) label.textContent = 'Переустановить';
     }
   }
 

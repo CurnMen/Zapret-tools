@@ -525,6 +525,12 @@
           <svg class="icon"><use href="#i-square"></use></svg>
           Стоп
         </button>
+        <button id="reinstallServiceBtn" class="btn btn-secondary" type="button"
+                title="Восстановить стратегию из реестра на активной версии и проверить обход">
+          <span class="spinner btn-spinner" id="reinstallServiceSpinner" hidden></span>
+          <svg class="icon"><use href="#i-rotate"></use></svg>
+          <span id="reinstallServiceLabel">Переустановить</span>
+        </button>
         <button id="btnSrvRemove" class="btn btn-danger" type="button">
           <svg class="icon"><use href="#i-trash"></use></svg>
           Удалить
@@ -666,21 +672,6 @@
                 <span id="updateZapretLabel">Обновить Zapret</span>
               </button>
               <p class="tool-hint">Перенесет ваши списки в новую версию</p>
-            </div>
-          </div>
-          <div class="tool-box">
-            <div class="tool-title">
-              <svg class="icon"><use href="#i-rotate"></use></svg>
-              <span>Служба Zapret</span>
-            </div>
-            <div class="tool-group">
-              <button id="reinstallServiceBtn" class="btn btn-secondary btn-block" type="button"
-                      title="Восстановить стратегию из реестра на активной версии и проверить обход">
-                <span class="spinner btn-spinner" id="reinstallServiceSpinner" hidden></span>
-                <svg class="icon"><use href="#i-rotate"></use></svg>
-                <span id="reinstallServiceLabel">Переустановить службу и проверить</span>
-              </button>
-              <p class="tool-hint">Стратегия берётся из реестра; если её нет — установка отменяется</p>
             </div>
           </div>
         </aside>

@@ -922,6 +922,9 @@
       if (countLines(content, AUTO_VALIDATE_LINES_LIMIT) > AUTO_VALIDATE_LINES_LIMIT) return;
       const isIp = state.currentListFile.toLowerCase().includes('ipset');
       const errors = await invoke('validate_list', { content, isIpList: isIp });
+      // Пока шёл вызов, текст уже мог измениться: старые ошибки к новому
+      // содержимому не относятся.
+      if ($id('fileContent').value !== content) return;
       if (errors.length > 0) {
         $id('editorContainer').classList.add('has-error');
         $id('errorIndicator').classList.add('show');

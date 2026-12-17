@@ -262,11 +262,10 @@
         rootDir = rootDir.substring(0, rootDir.lastIndexOf('\\'));
         const runningVersion = state.versions.find(v => v.path.toLowerCase() === rootDir.toLowerCase());
         if (runningVersion) {
-          state.activeVersion = runningVersion;
-          $id('activeVersionBadge').style.display = '';
+          // Запущена другая версия: пересканируем её, чтобы списки, фильтры
+          // и подсветка карточки соответствовали именно ей.
+          await scanVersions(runningVersion.name);
           $id('activeVersionText').textContent = state.activeVersion.name + ' · запущена';
-          await persistConfig();
-          loadListsTab();
         }
       }
 

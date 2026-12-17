@@ -1673,9 +1673,10 @@
           }
         },
         // Закрытие тоста без «Добавить» = отказ: больше не предлагаем.
-        onDismiss: () => {
-          removeSwitcherSuggestion(original, translated);
-          declineCustomWord(original, translated, toRussian);
+        onDismiss: async () => {
+          if (await declineCustomWord(original, translated, toRussian)) {
+            removeSwitcherSuggestion(original, translated);
+          }
         }
       });
     });
@@ -1872,7 +1873,7 @@
 
   async function declineCustomWord(word, translated, toRussian) {
     const value = String(word || '').trim();
-    if (!value) return;
+    if (!value) return false;
     try {
       const updated = await invoke('decline_custom_word', {
         word: value,
@@ -1882,8 +1883,10 @@
       state.declinedWords = normalizeDeclinedWords(updated);
       renderSwitcher();
       await persistConfig();
+      return true;
     } catch (e) {
       showToast('Не удалось сохранить отказ: ' + e, 'error');
+      return false;
     }
   }
 
@@ -2042,6 +2045,9 @@
     if (!btn || btn.disabled) return;
     btn.disabled = true;
     await removeCustomWord(btn.dataset.customLanguage, btn.dataset.customWord);
+    // После успеха список перерисован и кнопки уже нет; после ошибки
+    // возвращаем кнопку, иначе она остаётся заблокированной.
+    if (btn.isConnected) btn.disabled = false;
   };
   $id('customDictList').addEventListener('click', handleCustomDictRemove);
   $id('clearDeclinedWordsBtn').onclick = () => clearDeclinedWords();
@@ -2059,10 +2065,13 @@
     if (addBtn) {
       if (await addSuggestedCustomWord(item.translated, item.toRussian)) {
         removeSwitcherSuggestion(item.original, item.translated);
+      } else {
+        button.disabled = false;
       }
-    } else {
-      await declineCustomWord(item.original, item.translated, item.toRussian);
+    } else if (await declineCustomWord(item.original, item.translated, item.toRussian)) {
       removeSwitcherSuggestion(item.original, item.translated);
+    } else {
+      button.disabled = false;
     }
   });
 
@@ -2109,6 +2118,7 @@
         'info'
       );
     } catch (e) {
+      btn.disabled = false;
       showToast('Не удалось убрать отказ: ' + e, 'error');
     }
   });

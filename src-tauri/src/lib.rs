@@ -1776,11 +1776,12 @@ fn list_tools(version_path: String) -> Vec<String> {
             if !is_exe {
                 continue;
             }
-            let name = entry.file_name().to_string_lossy().to_string();
-            // winws.exe запускается стратегиями, отдельная кнопка ему не нужна.
-            if name.eq_ignore_ascii_case("winws.exe") {
+            // Ядро Zapret (winws.exe / winws2.exe) запускается стратегиями,
+            // отдельная кнопка ему не нужна.
+            if is_winws_exe(&path) {
                 continue;
             }
+            let name = entry.file_name().to_string_lossy().to_string();
             tools.push(name);
         }
     }
@@ -1834,6 +1835,10 @@ async fn find_tool_processes(version_path: String) -> Vec<RunningTool> {
         let mut result = Vec::new();
         for (pid, process) in sys.processes() {
             let Some(exe) = process.exe() else { continue };
+            // Ядро Zapret — не инструмент: его останавливают через службу.
+            if is_winws_exe(exe) {
+                continue;
+            }
             let Some(parent) = exe.parent() else { continue };
             if normalized_path(parent) != base {
                 continue;
@@ -2628,5 +2633,29 @@ mod service_install_tests {
         assert_eq!(with_crlf("a\nb"), "a\r\nb");
         assert_eq!(with_crlf("a\r\nb"), "a\r\nb");
         assert_eq!(with_crlf("a\r\nb\nc"), "a\r\nb\r\nc");
+    }
+}
+
+#[cfg(test)]
+mod tools_tests {
+    use super::*;
+
+    #[test]
+    fn list_tools_skips_zapret_core() {
+        let dir = std::env::temp_dir().join(format!(
+            "zapret-tools-test-{}-{}",
+            std::process::id(),
+            now_ms()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        for name in ["winws.exe", "winws2.exe", "byedpi.exe", "readme.txt"] {
+            fs::write(dir.join(name), b"").unwrap();
+        }
+
+        let tools = list_tools(dir.to_string_lossy().to_string());
+        assert_eq!(tools, vec!["byedpi.exe".to_string()]);
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

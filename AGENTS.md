@@ -7,6 +7,11 @@
 один коммит на один смысл (`fix`/`feat`/`docs`/`chore`), затем `git push origin main`.
 Отдельная просьба пользователя для этого не нужна.
 
+**Перед пушем — все проверки CI.** Сначала `cargo fmt --check` и
+`cargo clippy --all-targets -- -D warnings` (из `src-tauri`), затем `cargo test --lib`.
+Пуш без них ломает CI на GitHub: шаг Format падает, и тесты даже не запускаются.
+Если `cargo fmt --check` показал расхождение — `cargo fmt`, потом повторить проверки.
+
 Проект: **Zapret Tools** — Windows-приложение для управления сборкой обхода блокировок
 Zapret (Flowseal). Tauri 2 + Rust, фронтенд — HTML/CSS и отдельный `app.js` без фреймворков,
 без сборщика и без npm-зависимостей во фронтенде.
@@ -46,7 +51,8 @@ Zapret (Flowseal). Tauri 2 + Rust, фронтенд — HTML/CSS и отдель
 только процессы из этого каталога, ставит NSIS тихо (`/S /D=<каталог>`) и запускает.
 Настройки в `%APPDATA%\com.zapret.tools` переустановка не затрагивает.
 
-Минимум перед сдачей задачи: `cargo check` + `cargo test --lib`. GUI-прогон и ручные
+Минимум перед сдачей задачи и пушем: `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`,
+`cargo check` + `cargo test --lib`. GUI-прогон и ручные
 сценарии ввода остаются за человеком (см. раздел 7).
 
 ---
@@ -394,3 +400,4 @@ HTML и CSS в `index.html`, скрипт — отдельный `app.js` (`<scr
 | 2026-12-16 | 1.3.4 | «а ты кто» в EN-раскладке (`f ns rnj`) превращалось в «f ns кто»: `f` и `ns` есть в английском списке как мусорные токены, и автозамена их не трогала. Теперь для латинских слов до 2 букв решает русский словарь, а настоящие английские «vs», «er», «ye» и пользовательский словарь слово защищают. Добавлен тест `fixes_short_latin_words_with_embedded_dictionaries` | `src-tauri/src/lib.rs`, `AGENTS.md` | `cargo check`, `cargo test --lib`, redeploy; живой ввод не проверен |
 | 2026-12-16 | 1.3.4 | «Переустановить службу и проверить» падало на тестах: `test zapret.ps1` отказывается работать, если служба `zapret` установлена. Теперь в одном повышенном скрипте служба ставится, затем снимается вместе с драйверами WinDivert и winws, идут тесты, а в `finally` служба возвращается на ту же стратегию. Добавлен тест `reinstall_test_body_removes_service_before_tests_and_restores_it_after` | `src-tauri/src/lib.rs`, `AGENTS.md` | `cargo check`, `cargo test --lib` (72), redeploy; живой прогон не проверен |
 | 2026-12-16 | 1.3.4 | `cargo fmt --check` падал на строке 3695 (`switcher_log` про перехваченный буфер) — форматирование приведено к `rustfmt`, шаг fmt в CI снова зелёный; поведение не менялось | `src-tauri/src/lib.rs`, `AGENTS.md` | `cargo fmt --check`, `cargo check`, `cargo test --lib` (72) |
+| 2026-12-16 | 1.3.4 | В AGENTS.md добавлено правило: перед пушем прогонять `cargo fmt --check` и `cargo clippy --all-targets -- -D warnings`, чтобы CI не падал на шаге Format | `AGENTS.md` | проверки: fmt, clippy, тесты |

@@ -55,6 +55,7 @@ enum Output {
     Raw(String),
 }
 
+#[derive(Debug)]
 enum CliError {
     /// Неверный вызов: код возврата 2.
     Usage(String),
@@ -89,6 +90,9 @@ impl Args {
         let mut positional = Vec::new();
         let mut iter = raw.iter();
 
+        // Флаги без значения: остальные известные опции требуют значение.
+        const BOOLEAN_OPTIONS: [&str; 2] = ["raw", "doh"];
+
         while let Some(item) = iter.next() {
             if item == "--" {
                 positional.extend(iter.cloned());
@@ -96,6 +100,9 @@ impl Args {
             }
             if let Some(rest) = item.strip_prefix("--") {
                 if let Some((key, value)) = rest.split_once('=') {
+                    if !VALUE_OPTIONS.contains(&key) && !BOOLEAN_OPTIONS.contains(&key) {
+                        return Err(CliError::Usage(format!("Неизвестная опция: --{key}")));
+                    }
                     flags.push((key.to_string(), Some(value.to_string())));
                 } else if VALUE_OPTIONS.contains(&rest) {
                     match iter.next() {
@@ -104,8 +111,11 @@ impl Args {
                             return Err(CliError::Usage(format!("У опции --{rest} нет значения")))
                         }
                     }
-                } else {
+                } else if BOOLEAN_OPTIONS.contains(&rest) {
                     flags.push((rest.to_string(), None));
+                } else {
+                    // Опечатка в опции (`--rooot`) не должна молча игнорироваться.
+                    return Err(CliError::Usage(format!("Неизвестная опция: --{rest}")));
                 }
             } else if item.starts_with('-') && item.len() > 1 {
                 return Err(CliError::Usage(format!("Неизвестная опция: {item}")));
@@ -600,5 +610,27 @@ fn write_stream(text: &str, stderr: bool) {
     if let Ok(mut console) = std::fs::OpenOptions::new().write(true).open("CONOUT$") {
         let _ = console.write_all(text.as_bytes());
         let _ = console.flush();
+    }
+}
+
+#[cfg(test)]
+mod args_tests {
+    use super::*;
+
+    fn strings(items: &[&str]) -> Vec<String> {
+        items.iter().map(|item| item.to_string()).collect()
+    }
+
+    #[test]
+    fn unknown_flag_is_rejected() {
+        let err = Args::parse(&strings(&["status", "--rooot", r"E:\zapret"])).err();
+        assert!(matches!(err, Some(CliError::Usage(message)) if message.contains("--rooot")));
+    }
+
+    #[test]
+    fn known_flags_parse() {
+        let args = Args::parse(&strings(&["status", r"--root=E:\zapret", "--raw"])).expect("parse");
+        assert_eq!(args.value("root"), Some(r"E:\zapret"));
+        assert!(args.has("raw"));
     }
 }

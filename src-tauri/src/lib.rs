@@ -559,7 +559,21 @@ fn read_external_file(path: String) -> Result<String, String> {
 
 #[tauri::command]
 fn merge_folders(src: String, dst: String) -> Result<String, String> {
-    merge_dirs(Path::new(&src), Path::new(&dst)).map_err(|e| e.to_string())?;
+    let src_path = Path::new(&src);
+    let dst_path = Path::new(&dst);
+    if !src_path.is_dir() || !dst_path.is_dir() {
+        return Err("Обе папки для объединения должны существовать".into());
+    }
+    // Совпадающие или вложенные папки заставляют merge_dirs читать только
+    // что созданную папку и уходить в бесконечную рекурсию.
+    let (src_real, dst_real) = (
+        src_path.canonicalize().map_err(|e| e.to_string())?,
+        dst_path.canonicalize().map_err(|e| e.to_string())?,
+    );
+    if src_real == dst_real || dst_real.starts_with(&src_real) || src_real.starts_with(&dst_real) {
+        return Err("Папки не должны совпадать или вкладываться друг в друга".into());
+    }
+    merge_dirs(src_path, dst_path).map_err(|e| e.to_string())?;
     Ok("Merged successfully".into())
 }
 
@@ -2708,5 +2722,34 @@ mod service_command_tests {
     #[test]
     fn ps_quote_doubles_apostrophes() {
         assert_eq!(ps_quote(r"C:\Users\O'Brien"), r"'C:\Users\O''Brien'");
+    }
+}
+
+#[cfg(test)]
+mod merge_folders_tests {
+    use super::*;
+
+    #[test]
+    fn merge_folders_rejects_same_or_nested_dirs() {
+        let base = std::env::temp_dir().join(format!("zapret-merge-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let outer = base.join("outer");
+        let inner = outer.join("inner");
+        let other = base.join("other");
+        fs::create_dir_all(&inner).unwrap();
+        fs::create_dir_all(&other).unwrap();
+
+        let arg = |path: &Path| path.to_string_lossy().to_string();
+        assert!(merge_folders(arg(&outer), arg(&outer)).is_err());
+        assert!(merge_folders(arg(&outer), arg(&inner)).is_err());
+        assert!(merge_folders(arg(&inner), arg(&outer)).is_err());
+
+        fs::write(outer.join("a.txt"), "one\n").unwrap();
+        fs::write(other.join("b.txt"), "two\n").unwrap();
+        assert!(merge_folders(arg(&outer), arg(&other)).is_ok());
+        let merged = fs::read_to_string(other.join("a.txt")).unwrap();
+        assert_eq!(merged, "one\n");
+
+        let _ = fs::remove_dir_all(&base);
     }
 }

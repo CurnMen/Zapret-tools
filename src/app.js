@@ -2773,8 +2773,15 @@
     if (restore) window.restoreTrash(restore.dataset.trashRestore);
   });
 
+  let confirmResolve = null;
+
   function showConfirm(message) {
     return new Promise((resolve) => {
+      // Второй запрос поверх открытого окна: прежний считаем отменённым,
+      // иначе его обработчик ждал бы ответа вечно.
+      if (confirmResolve) confirmResolve(false);
+      confirmResolve = resolve;
+
       const modal = $id('customConfirm');
       $id('confirmMessage').textContent = message;
       modal.classList.add('is-open');
@@ -2787,6 +2794,7 @@
 
       const close = (result) => {
         modal.classList.remove('is-open');
+        if (confirmResolve === resolve) confirmResolve = null;
         resolve(result);
       };
 

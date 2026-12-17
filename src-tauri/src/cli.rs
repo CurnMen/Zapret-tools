@@ -237,16 +237,16 @@ fn read_config() -> crate::Config {
     serde_json::from_str(&text).unwrap_or_default()
 }
 
+/// Действующий корень Zapret: `--root` важнее значения из конфига.
+fn effective_root(args: &Args, config: &crate::Config) -> Option<PathBuf> {
+    args.value("root")
+        .map(PathBuf::from)
+        .or_else(|| config.root_path.as_deref().map(PathBuf::from))
+}
+
 fn resolve_root(args: &Args, config: &crate::Config) -> CliResult<PathBuf> {
-    if let Some(root) = args.value("root") {
-        return Ok(PathBuf::from(root));
-    }
-    match &config.root_path {
-        Some(root) => Ok(PathBuf::from(root)),
-        None => Err(CliError::Failed(
-            "Папка Zapret не выбрана: укажите --root PATH".to_string(),
-        )),
-    }
+    effective_root(args, config)
+        .ok_or_else(|| CliError::Failed("Папка Zapret не выбрана: укажите --root PATH".to_string()))
 }
 
 /// Папка версии: `--version`, затем активная версия из конфига, затем
@@ -297,10 +297,7 @@ fn runtime() -> CliResult<tokio::runtime::Runtime> {
 fn cmd_status(args: &Args) -> CliResult<Output> {
     let config = read_config();
     // `--root` важнее конфига — так же, как в `resolve_root` для других команд.
-    let root = args
-        .value("root")
-        .map(PathBuf::from)
-        .or_else(|| config.root_path.as_deref().map(PathBuf::from));
+    let root = effective_root(args, &config);
 
     let versions = match &root {
         Some(root) => crate::scan_versions(root.to_string_lossy().to_string()).unwrap_or_default(),
@@ -327,7 +324,7 @@ fn cmd_status(args: &Args) -> CliResult<Output> {
         },
         "config": {
             "path": config_path().map(|path| path.display().to_string()).unwrap_or_default(),
-            "root_path": config.root_path,
+            "root_path": root.as_ref().map(|path| path.display().to_string()),
             "active_version": active,
             "active_path": active_path,
             "auto_check_updates": config.auto_check_updates,
@@ -632,5 +629,23 @@ mod args_tests {
         let args = Args::parse(&strings(&["status", r"--root=E:\zapret", "--raw"])).expect("parse");
         assert_eq!(args.value("root"), Some(r"E:\zapret"));
         assert!(args.has("raw"));
+    }
+
+    #[test]
+    fn effective_root_prefers_flag_over_config() {
+        let config = crate::Config {
+            root_path: Some(r"E:\cfg".to_string()),
+            ..Default::default()
+        };
+        let args = Args::parse(&strings(&["status", "--root", r"F:\other"])).expect("parse");
+        assert_eq!(
+            effective_root(&args, &config),
+            Some(PathBuf::from(r"F:\other"))
+        );
+        let args = Args::parse(&strings(&["status"])).expect("parse");
+        assert_eq!(
+            effective_root(&args, &config),
+            Some(PathBuf::from(r"E:\cfg"))
+        );
     }
 }

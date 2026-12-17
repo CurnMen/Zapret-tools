@@ -1682,8 +1682,10 @@
       });
       // Настройки свитчера живут в памяти хука, но должны пережить перезапуск.
       await persistConfig();
+      return true;
     } catch (e) {
       showToast('Не удалось применить настройки свитчера: ' + e, 'error');
+      return false;
     }
   }
 
@@ -1815,9 +1817,14 @@
   }
 
   $id('switcherEnabled').onchange = async (e) => {
-    state.switcherEnabled = e.target.checked;
+    const next = e.target.checked;
+    state.switcherEnabled = next;
     renderSwitcher();
-    await applySwitcherConfig();
+    if (!(await applySwitcherConfig())) {
+      state.switcherEnabled = !next;
+      renderSwitcher();
+      return;
+    }
     showToast(
       state.switcherEnabled
         ? 'Свитчер включён: слова будут исправляться по словарю.'
@@ -1844,7 +1851,12 @@
     state.switcherExclusions.push(value);
     renderSwitcher();
     if (!$id('switcherProcessPicker')?.hidden) renderProcessList();
-    await applySwitcherConfig();
+    if (!(await applySwitcherConfig())) {
+      state.switcherExclusions.pop();
+      renderSwitcher();
+      if (!$id('switcherProcessPicker')?.hidden) renderProcessList();
+      return false;
+    }
     return true;
   }
 
@@ -2075,10 +2087,15 @@
     const btn = e.target.closest('[data-remove-exclusion]');
     if (!btn) return;
     const index = Number(btn.dataset.removeExclusion);
-    if (!Number.isInteger(index) || index < 0) return;
-    state.switcherExclusions.splice(index, 1);
+    if (!Number.isInteger(index) || index < 0 || index >= state.switcherExclusions.length) return;
+    const removed = state.switcherExclusions.splice(index, 1)[0];
     renderSwitcher();
-    await applySwitcherConfig();
+    if (!$id('switcherProcessPicker')?.hidden) renderProcessList();
+    if (!(await applySwitcherConfig())) {
+      state.switcherExclusions.splice(index, 0, removed);
+      renderSwitcher();
+      if (!$id('switcherProcessPicker')?.hidden) renderProcessList();
+    }
   });
 
   $id('switcherAddWordException').onclick = async () => {
@@ -2375,8 +2392,11 @@
   };
 
   $id('dnsResetBtn').onclick = async () => {
+    const button = $id('dnsResetBtn');
+    if (button.disabled) return;
     const interfaceName = $id('dnsInterface').value;
     if (!interfaceName) return showToast('Выберите сетевое подключение', 'error');
+    button.disabled = true;
     try {
       await invoke('reset_dns', { interfaceName });
       showToast('DNS сброшен на автоматический', 'success');
@@ -2384,6 +2404,8 @@
       await refreshDnsState();
     } catch (e) {
       showToast('Не удалось сбросить DNS: ' + e, 'error');
+    } finally {
+      button.disabled = false;
     }
   };
 

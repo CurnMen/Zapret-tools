@@ -59,14 +59,15 @@ Zapret (Flowseal). Tauri 2 + Rust, фронтенд — HTML/CSS и отдель
 
 ## 2. Карта кода
 
-### `src-tauri/src/lib.rs` (~5820 строк) — свитчер, конфиг, списки, hosts, blockcheck
+### `src-tauri/src/lib.rs` (~6800 строк) — свитчер, конфиг, hosts, blockcheck
 
 Разделы помечены маркерами `// ---------- Имя ----------` (номера строк на 21.11.2026,
 после правок они плывут — ищи по маркеру или по имени функции):
 
 | Что | Как найти |
 |---|---|
-| Конфиг, `Config`, команды версий/списков/корзины | начало файла, команды `scan_versions`, `read_list_files`, `write_list_file` |
+| Конфиг, `Config`, команды корзины | начало файла, команды `get_trash_files`, `restore_trash_file`, `empty_trash` |
+| Сканирование версий и списки | модуль `versions.rs`: `scan_versions`, `read_list_files`, `read_list_file`, `write_list_file`, `validate_list`, `smart_parse_domains`, `clean_and_validate`, `consolidate_subdomains` |
 | Свитчер раскладки (хук, словари, подавление) | `run_switcher_listener`, `start_switcher_thread` |
 | hosts | `// ---------- hosts ----------` |
 | Авто-обновление hosts из Zapret | `// ---------- Авто-обновление hosts ----------` |
@@ -109,6 +110,15 @@ DNS/DoH и блокировка QUIC. Адаптеры и их DNS читают�
 (`system_adapters`), состояние правила — через COM `INetFwPolicy2`
 (`firewall_rule_enabled`). Пути через PowerShell оставлены резервными
 (`list_network_interfaces_blocking`, `get_dns_state_blocking`, `get_quic_block_state_blocking`).
+
+### `src-tauri/src/versions.rs` (~480 строк) — сканирование версий и списки
+
+Вынесено из `lib.rs` (первый шаг разбиения после `logs`/`win_cmd`/`network`).
+Содержит `VersionInfo`, `FileInfo`, `scan_versions`, `is_winws_exe`/`has_winws_exe`,
+`read_list_files`/`read_list_file`/`write_list_file`, `merge_text`, `split_zapret_line`,
+`domain_regex`, `validate_list`, `smart_parse_domains`, `clean_and_validate`,
+`consolidate_subdomains`. Команды зарегистрированы в `generate_handler!` как `versions::*`,
+из `lib.rs` и `cli.rs` доступны через `pub(crate) use versions::{...}`.
 
 ### `src-tauri/src/clipboard.rs` (~250 строк) — буфер обмена через WinAPI
 
@@ -329,7 +339,7 @@ HTML и CSS в `index.html`, скрипт — отдельный `app.js` (`<scr
 |---|---|
 | ~~Настройка «проверять обновления» мертва~~ | Решено: `auto_check_updates` управляет фоновой проверкой (`plugin:updater|check` через `scheduleAppUpdateCheck`), эндпоинт — `releases/latest/download/latest.json` репозитория `CurnMen/Zapret-tools`. Установка обновления автоматически не выполняется — показывается только уведомление |
 | ~~Вкладка «Сеть» медленная~~ | Решено в `64ffcd9`: IP Helper + COM, три запроса ~0,04 с (было 8,6 с). Резервные пути через PowerShell остались |
-| `lib.rs` всё ещё ~7000 строк (7026 на 11.12.2026, 61 команда Tauri) | Первый этап разбиения сделан (`logs`, `win_cmd`, `network`). Разбиение продолжаем: по одному модулю за коммит, `cargo check` + `cargo test --lib` (68) после каждого шага. Порядок по возрастанию риска: `versions.rs` (сканирование версий и списки), затем `hosts.rs`, `blockcheck.rs`, `switcher.rs` (хук и правка) последним. Перенос — только движение кода: поведение и число тестов не меняются; если модуль требует правки API или ломает тест, шаг останавливаем и разбираем отдельно |
+| `lib.rs` всё ещё ~6800 строк (6800 на 16.12.2026) | Первый этап разбиения сделан (`logs`, `win_cmd`, `network`), затем `versions.rs` (сканирование версий и списки, −475 строк). Разбиение продолжаем: по одному модулю за коммит, `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test --lib` (72) после каждого шага. Порядок по возрастанию риска: `hosts.rs`, `blockcheck.rs`, `switcher.rs` (хук и правка) последним. Перенос — только движение кода: поведение и число тестов не меняются; если модуль требует правки API или ломает тест, шаг останавливаем и разбираем отдельно |
 | GUI не тестируется агентом | Окно Tauri недоступно обычному браузеру. Запуск можно проверить через WebView2 CDP: `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9222`, затем `curl http://127.0.0.1:9222/json`. Клики, свитчер и UAC — руками |
 | ~~Updater не настроен~~ | Решено: плагин подключён, эндпоинт и pubkey настоящие, обновления в `latest.json` подписаны; фронтенд проверяет версию и показывает тост |
 
@@ -401,3 +411,4 @@ HTML и CSS в `index.html`, скрипт — отдельный `app.js` (`<scr
 | 2026-12-16 | 1.3.4 | «Переустановить службу и проверить» падало на тестах: `test zapret.ps1` отказывается работать, если служба `zapret` установлена. Теперь в одном повышенном скрипте служба ставится, затем снимается вместе с драйверами WinDivert и winws, идут тесты, а в `finally` служба возвращается на ту же стратегию. Добавлен тест `reinstall_test_body_removes_service_before_tests_and_restores_it_after` | `src-tauri/src/lib.rs`, `AGENTS.md` | `cargo check`, `cargo test --lib` (72), redeploy; живой прогон не проверен |
 | 2026-12-16 | 1.3.4 | `cargo fmt --check` падал на строке 3695 (`switcher_log` про перехваченный буфер) — форматирование приведено к `rustfmt`, шаг fmt в CI снова зелёный; поведение не менялось | `src-tauri/src/lib.rs`, `AGENTS.md` | `cargo fmt --check`, `cargo check`, `cargo test --lib` (72) |
 | 2026-12-16 | 1.3.4 | В AGENTS.md добавлено правило: перед пушем прогонять `cargo fmt --check` и `cargo clippy --all-targets -- -D warnings`, чтобы CI не падал на шаге Format | `AGENTS.md` | проверки: fmt, clippy, тесты |
+| 2026-12-16 | 1.3.4 | `lib.rs` разбит: сканирование версий и списки вынесены в `versions.rs` (`VersionInfo`, `FileInfo`, `scan_versions`, `read_list_files`/`read_list_file`/`write_list_file`, `merge_text`, `split_zapret_line`, `validate_list`, `smart_parse_domains`, `clean_and_validate`, `consolidate_subdomains`, `domain_regex`). Только движение кода: команды в `generate_handler!` идут как `versions::*`, имена прокинуты через `pub(crate) use`; поведение и число тестов не менялись | `src-tauri/src/lib.rs`, `src-tauri/src/versions.rs`, `AGENTS.md` | `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test --lib` (72) |

@@ -770,6 +770,8 @@
     } catch (e) { logTo($id('fileLog'), 'Ошибка списка: ' + e, 'err'); }
   }
 
+  let listFileRequest = 0;
+
   async function selectListFile(filename) {
     state.currentListFile = filename;
     $id('currentFileName').textContent = filename;
@@ -784,16 +786,29 @@
     if (textarea) textarea.value = '';
     resetLineNumbersGutter();
 
+    // Быстрый клик по другому файлу отменяет предыдущее чтение: иначе
+    // медленный ответ старого файла перезапишет содержимое нового.
+    const request = ++listFileRequest;
+    const versionPath = state.activeVersion?.path;
+
     // 100 мс даём браузеру отрисовать спиннер до синхронной вставки большого текста.
     setTimeout(async () => {
+      if (request !== listFileRequest) return;
       try {
-        const content = await invoke('read_list_file', { versionPath: state.activeVersion.path, fileName: filename });
-        if (spinner) spinner.style.display = 'flex';
+        if (!versionPath) throw new Error('Версия не выбрана');
+        const content = await invoke('read_list_file', { versionPath, fileName: filename });
+        if (request !== listFileRequest) return;
         if (textarea) textarea.value = content;
         updateFileStats();
         updateLineNumbers();
-      } catch (e) { if (textarea) textarea.value = ''; }
-      finally { if (spinner) spinner.style.display = 'none'; }
+      } catch (e) {
+        if (request !== listFileRequest) return;
+        if (textarea) textarea.value = '';
+        updateFileStats();
+        updateLineNumbers();
+      } finally {
+        if (request === listFileRequest && spinner) spinner.style.display = 'none';
+      }
     }, 100);
   }
 
@@ -1130,7 +1145,7 @@
   const saveFileBtn = $id('saveFileBtn');
   if (saveFileBtn) {
     saveFileBtn.onclick = async () => {
-      if (!state.currentListFile) return;
+      if (!state.currentListFile || !state.activeVersion) return;
       saveFileBtn.disabled = true;
       try {
         const resultMsg = await invoke('write_list_file', {
@@ -2034,15 +2049,18 @@
     if (button.disabled || !state.suggestions.length) return;
     button.disabled = true;
     const items = state.suggestions.slice();
+    const failed = [];
     let added = 0;
     for (const item of items) {
       if (await addSuggestedCustomWord(item.translated, item.toRussian, false)) added += 1;
+      else failed.push(item);
     }
-    state.suggestions = [];
+    // Неудавшиеся предложения остаются в списке: иначе слово пропадает
+    // и не попадает в словарь, и не запоминается как отклонённое.
+    state.suggestions = failed;
     renderSwitcherSuggestions();
     await persistConfig();
     showToast(added ? `В словарь добавлено слов: ${added}.` : 'Ничего не добавлено.', added ? 'success' : 'info');
-    button.disabled = false;
   };
 
   $id('declinedList').addEventListener('click', async (event) => {

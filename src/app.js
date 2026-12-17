@@ -623,6 +623,7 @@
     const [enabled, mode, tcp, udp] = await invoke('get_game_filter_config', { versionPath: state.activeVersion.path });
     $id('toggleGame').checked = enabled;
     $id('gameFilterMode').value = ['all', 'tcp', 'udp'].includes(mode) ? mode : 'all';
+    $id('gameFilterMode').dataset.previous = $id('gameFilterMode').value;
     $id('gameFilterTcp').value = tcp || GAME_FILTER_DEFAULT_PORTS;
     $id('gameFilterUdp').value = udp || GAME_FILTER_DEFAULT_PORTS;
     $id('gameFilterTcp').classList.remove('is-invalid');
@@ -650,9 +651,16 @@
     );
   };
 
-  $id('gameFilterMode').onchange = async () => {
+  $id('gameFilterMode').onchange = async (e) => {
     updateGameFilterMode();
-    await saveGameFilterConfig('Режим Game Filter сохранён. Применится после переустановки службы.');
+    const saved = await saveGameFilterConfig('Режим Game Filter сохранён. Применится после переустановки службы.');
+    if (saved) {
+      e.target.dataset.previous = e.target.value;
+    } else {
+      // Файл не записался — возвращаем прежний режим, как у тумблера.
+      e.target.value = e.target.dataset.previous || 'all';
+      updateGameFilterMode();
+    }
   };
 
   ['gameFilterTcp', 'gameFilterUdp'].forEach(id => {

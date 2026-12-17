@@ -414,6 +414,23 @@ fn run_as_admin(bat_path: String) -> Result<(), String> {
     Ok(())
 }
 
+/// Команда PowerShell для действия со службой. Одинарные кавычки в пути
+/// (например, `C:\Users\O'Brien\...`) удваиваются: иначе строка `-Command`
+/// обрывается и UAC-запрос не запускается.
+fn build_manage_service_command(action: &str, bat_str: &str) -> Result<String, String> {
+    let cmd = match action {
+        "start" => "sc start zapret".to_string(),
+        "stop" => "sc stop zapret".to_string(),
+        "remove" => "sc stop zapret & sc delete zapret".to_string(),
+        "install" => format!("\"\"{}\"\" admin", bat_str),
+        _ => return Err("Неизвестное действие".into()),
+    };
+    Ok(format!(
+        "Start-Process cmd -ArgumentList '/c {}' -Verb RunAs",
+        cmd.replace('\'', "''")
+    ))
+}
+
 #[tauri::command]
 fn manage_service(version_path: String, action: String) -> Result<(), String> {
     let bat_path = Path::new(&version_path).join("service.bat");
@@ -421,14 +438,7 @@ fn manage_service(version_path: String, action: String) -> Result<(), String> {
         return Err("service.bat не найден".into());
     }
     let bat_str = bat_path.to_string_lossy().to_string();
-    let cmd = match action.as_str() {
-        "start" => "sc start zapret".to_string(),
-        "stop" => "sc stop zapret".to_string(),
-        "remove" => "sc stop zapret & sc delete zapret".to_string(),
-        "install" => format!("\"\"{}\"\" admin", bat_str),
-        _ => return Err("Неизвестное действие".into()),
-    };
-    let ps_command = format!("Start-Process cmd -ArgumentList '/c {}' -Verb RunAs", cmd);
+    let ps_command = build_manage_service_command(&action, &bat_str)?;
     let mut command = Command::new("powershell");
     hide_console(&mut command);
     command
@@ -2657,5 +2667,20 @@ mod tools_tests {
         assert_eq!(tools, vec!["byedpi.exe".to_string()]);
 
         let _ = fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod service_command_tests {
+    use super::*;
+
+    #[test]
+    fn manage_service_escapes_apostrophe_in_path() {
+        let command =
+            build_manage_service_command("install", r"C:\Users\O'Brien\zapret\service.bat")
+                .expect("command");
+        assert!(command.contains("O''Brien"));
+        assert!(!command.contains("O'Brien"));
+        assert!(build_manage_service_command("unknown", "x").is_err());
     }
 }

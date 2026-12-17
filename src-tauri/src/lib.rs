@@ -1,4 +1,4 @@
-﻿use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize};
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -862,17 +862,7 @@ fn apply_zapret_archive(
     let new_utils = new_dir.join("utils");
     if old_utils.exists() {
         let _ = merge_dirs(&old_utils, &new_utils);
-        // Флаги в архиве перезаписали бы пользовательские настройки.
-        for flag in [
-            "check_updates.enabled",
-            "game_filter.enabled",
-            "youtube_ws.enabled",
-        ] {
-            let src = old_utils.join(flag);
-            if src.is_file() {
-                let _ = fs::copy(&src, new_utils.join(flag));
-            }
-        }
+        sync_utils_flags(&old_utils, &new_utils);
     }
 
     // merge_dirs склеил бы отключённый IPSet с новым списком и молча включил фильтр.
@@ -891,6 +881,25 @@ fn apply_zapret_archive(
     }
 
     Ok(new_dir_name.to_string())
+}
+
+/// Переносит пользовательские флаги `utils` на новую версию: включённый флаг
+/// копируется как есть, а отсутствующий в старой версии удаляется из новой,
+/// даже если архив принёс его включённым по умолчанию.
+fn sync_utils_flags(old_utils: &Path, new_utils: &Path) {
+    for flag in [
+        "check_updates.enabled",
+        "game_filter.enabled",
+        "youtube_ws.enabled",
+    ] {
+        let src = old_utils.join(flag);
+        let dst = new_utils.join(flag);
+        if src.is_file() {
+            let _ = fs::copy(&src, &dst);
+        } else if dst.exists() {
+            let _ = fs::remove_file(&dst);
+        }
+    }
 }
 
 /// Единственная папка внутри распакованного архива.
@@ -919,8 +928,8 @@ fn delete_version(root_path: String, version_path: String) -> Result<(), String>
 fn create_start_menu_shortcut() -> Result<(), String> {
     let exe_path = std::env::current_exe().map_err(|e| e.to_string())?;
     let ps_script = format!(
-        r#"$WshShell = New-Object -ComObject WScript.Shell; $Shortcut = $WshShell.CreateShortcut([Environment]::GetFolderPath('StartMenu') + '\Programs\Zapret Tools.lnk'); $Shortcut.TargetPath = '{}'; $Shortcut.Save()"#,
-        exe_path.to_string_lossy()
+        r#"$WshShell = New-Object -ComObject WScript.Shell; $Shortcut = $WshShell.CreateShortcut([Environment]::GetFolderPath('StartMenu') + '\Programs\Zapret Tools.lnk'); $Shortcut.TargetPath = {}; $Shortcut.Save()"#,
+        ps_quote(&exe_path.to_string_lossy())
     );
     let mut command = Command::new("powershell");
     hide_console(&mut command);
@@ -2581,6 +2590,28 @@ mod update_tests {
     }
 
     #[test]
+    fn update_removes_flags_disabled_in_old_version() {
+        let root = std::env::temp_dir().join(format!("zapret-update-flags-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let old_utils = root.join("old").join("utils");
+        let new_utils = root.join("new").join("utils");
+        fs::create_dir_all(&old_utils).unwrap();
+        fs::create_dir_all(&new_utils).unwrap();
+        fs::write(old_utils.join("game_filter.enabled"), "mode=all\n").unwrap();
+        fs::write(new_utils.join("game_filter.enabled"), "mode=tcp\n").unwrap();
+        fs::write(new_utils.join("check_updates.enabled"), "enabled").unwrap();
+
+        sync_utils_flags(&old_utils, &new_utils);
+
+        assert_eq!(
+            fs::read_to_string(new_utils.join("game_filter.enabled")).unwrap(),
+            "mode=all\n"
+        );
+        assert!(!new_utils.join("check_updates.enabled").exists());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn update_requires_single_directory_in_archive() {
         let dir = std::env::temp_dir().join("zapret-update-empty");
         let _ = fs::remove_dir_all(&dir);
@@ -2682,5 +2713,10 @@ mod service_command_tests {
         assert!(command.contains("O''Brien"));
         assert!(!command.contains("O'Brien"));
         assert!(build_manage_service_command("unknown", "x").is_err());
+    }
+
+    #[test]
+    fn ps_quote_doubles_apostrophes() {
+        assert_eq!(ps_quote(r"C:\Users\O'Brien"), r"'C:\Users\O''Brien'");
     }
 }

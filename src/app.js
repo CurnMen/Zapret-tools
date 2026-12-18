@@ -557,7 +557,7 @@
     showToast(message, 'success', {
       actionLabel: 'Переустановить',
       timeout: 12000,
-      onAction: () => reinstallServiceAndTest(),
+      onAction: () => reinstallService(),
     });
   }
 
@@ -1422,15 +1422,15 @@
 
     const ok = await showConfirm(
       `Обновление установлено.\n\n` +
-      `Переустановить службу Zapret на версии «${state.activeVersion.name}» и проверить обход?\n` +
+      `Переустановить службу Zapret на версии «${state.activeVersion.name}»?\n` +
       `Стратегия из реестра: ${strategy}\n\n` +
-      `Потребуется подтверждение администратора; тесты идут до 30 минут.`
+      `Потребуется подтверждение администратора.`
     );
     if (!ok) return false;
-    return reinstallServiceAndTest({ ask: false });
+    return reinstallService({ ask: false });
   }
 
-  async function reinstallServiceAndTest({ ask = true } = {}) {
+  async function reinstallService({ ask = true } = {}) {
     if (!state.activeVersion) {
       showToast('Сначала выберите версию.', 'info');
       return false;
@@ -1456,7 +1456,7 @@
       const ok = await showConfirm(
         `Переустановить службу Zapret на версии «${state.activeVersion.name}»?\n\n` +
         `Стратегия из реестра: ${strategy}\n\n` +
-        `Потребуется подтверждение администратора. Затем запустятся встроенные тесты Zapret (до 30 минут).`
+        `Потребуется подтверждение администратора.`
       );
       if (!ok) return false;
     }
@@ -1466,28 +1466,20 @@
     const log = $id('versionsLog');
     if (reinstallServiceBtn) reinstallServiceBtn.disabled = true;
     if (spinner) spinner.hidden = false;
-    if (label) label.textContent = 'Переустановка и тесты…';
+    if (label) label.textContent = 'Переустановка…';
     logTo(log, `Переустановка службы: стратегия «${strategy}»`, 'info');
 
     try {
-      const output = await invoke('reinstall_and_test', {
+      await invoke('reinstall_service', {
         versionPath: state.activeVersion.path,
         strategyName: strategy,
       });
       logTo(log, `Служба переустановлена на версии «${state.activeVersion.name}».`, 'ok');
-      const lines = String(output || '').split(/\r?\n/).filter(Boolean);
-      if (!lines.length) logTo(log, 'Тесты завершены без вывода.', 'info');
-      lines.forEach(line => {
-        const cls = /blocked|fail|error|ошибка/i.test(line)
-          ? 'err'
-          : (/\[ok\]|summary|winws|success/i.test(line) ? 'ok' : '');
-        logTo(log, line, cls);
-      });
-      showToast('Служба переустановлена, тесты завершены.', 'success');
+      showToast('Служба переустановлена.', 'success');
       setTimeout(checkRunning, 2000);
       return true;
     } catch (e) {
-      logTo(log, 'Переустановка/тесты: ' + e, 'err');
+      logTo(log, 'Переустановка: ' + e, 'err');
       showToast('Переустановка не выполнена: ' + e, 'error');
       return false;
     } finally {
@@ -1497,7 +1489,7 @@
     }
   }
 
-  if (reinstallServiceBtn) reinstallServiceBtn.onclick = () => reinstallServiceAndTest();
+  if (reinstallServiceBtn) reinstallServiceBtn.onclick = () => reinstallService();
 
   // --- Свитчер раскладки (бэкенд в lib.rs) ---
 
@@ -2742,7 +2734,8 @@
     if (button.disabled) return;
     const proceed = await showConfirm(
       'Тесты Zapret идут до 30 минут: winws останавливается и запускается заново, ' +
-      'IPSet на время тестов переключается в режим any. Продолжить?'
+      'IPSet на время тестов переключается в режим any. ' +
+      'Установленная служба zapret на время тестов снимается и затем возвращается. Продолжить?'
     );
     if (!proceed) return;
     const spinner = $id('zapretTestsSpinner');

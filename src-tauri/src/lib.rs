@@ -1416,9 +1416,9 @@ fn build_service_test_body(input: &Path, stdout: &Path, stderr: &Path, code: &Pa
     )
 }
 
-/// Тело повышенного скрипта для «Переустановить службу и проверить»:
-/// установка службы → снятие службы для тестов → тесты → возврат службы.
-fn build_service_reinstall_test_body(
+/// Тело повышенного скрипта для встроенных тестов при установленной службе:
+/// снятие службы → тесты → возврат службы на ту же стратегию.
+fn build_tests_with_service_body(
     version_path: &str,
     strategy_name: &str,
     input: &Path,
@@ -1463,11 +1463,7 @@ async fn get_installed_strategy() -> Result<Option<String>, String> {
         .map_err(|e| e.to_string())?
 }
 
-fn run_service_autoinstall_blocking(
-    version_path: &str,
-    strategy_name: &str,
-    with_tests: bool,
-) -> Result<Option<String>, String> {
+fn run_service_autoinstall_blocking(version_path: &str, strategy_name: &str) -> Result<(), String> {
     let service_bat = Path::new(version_path).join("service.bat");
     if !service_bat.is_file() {
         return Err(format!("service.bat не найден: {}", service_bat.display()));
@@ -1476,54 +1472,14 @@ fn run_service_autoinstall_blocking(
     if strategy.is_empty() {
         return Err("Не выбрана стратегия для установки".into());
     }
-
-    let test_paths = if with_tests {
-        Some(zapret_tests_paths()?)
-    } else {
-        None
-    };
-    let body = if let Some((input, stdout, stderr, code)) = &test_paths {
-        build_service_reinstall_test_body(version_path, strategy, input, stdout, stderr, code)
-    } else {
-        build_service_install_body(version_path, strategy)
-    };
-
-    let result = (|| {
-        run_elevated_script(&body)?;
-        let Some((_input, stdout, stderr, code)) = &test_paths else {
-            return Ok(None);
-        };
-        let mut log = read_text_lossy(stdout.as_path());
-        let err_text = read_text_lossy(stderr.as_path());
-        if !err_text.trim().is_empty() {
-            log.push_str("\r\n");
-            log.push_str(&err_text);
-        }
-        let code_text = read_text_lossy(code.as_path()).trim().to_string();
-        if !code_text.is_empty() && code_text != "0" {
-            if log.trim().is_empty() {
-                return Err(format!("Тесты завершились с кодом {code_text} без вывода"));
-            }
-            log = format!("[код выхода {code_text}]\r\n{log}");
-        }
-        Ok(Some(log))
-    })();
-
-    if let Some((input, stdout, stderr, code)) = &test_paths {
-        cleanup_files(&[
-            input.as_path(),
-            stdout.as_path(),
-            stderr.as_path(),
-            code.as_path(),
-        ]);
-    }
-    result
+    let body = build_service_install_body(version_path, strategy);
+    run_elevated_script(&body)
 }
 
 #[tauri::command]
 async fn install_strategy(version_path: String, strategy_name: String) -> Result<(), String> {
     let task = tokio::task::spawn_blocking(move || {
-        run_service_autoinstall_blocking(&version_path, &strategy_name, false).map(|_| ())
+        run_service_autoinstall_blocking(&version_path, &strategy_name)
     });
     match tokio::time::timeout(Duration::from_secs(10 * 60), task).await {
         Ok(Ok(result)) => result,
@@ -1534,19 +1490,17 @@ async fn install_strategy(version_path: String, strategy_name: String) -> Result
     }
 }
 
-/// Переустанавливает службу на стратегии из реестра и сразу проверяет обход.
-/// Возвращает лог встроенных тестов Zapret.
+/// Переустанавливает службу на стратегии из реестра.
 #[tauri::command]
-async fn reinstall_and_test(version_path: String, strategy_name: String) -> Result<String, String> {
+async fn reinstall_service(version_path: String, strategy_name: String) -> Result<(), String> {
     let task = tokio::task::spawn_blocking(move || {
-        run_service_autoinstall_blocking(&version_path, &strategy_name, true)
-            .map(|log| log.unwrap_or_default())
+        run_service_autoinstall_blocking(&version_path, &strategy_name)
     });
-    match tokio::time::timeout(Duration::from_secs(30 * 60), task).await {
+    match tokio::time::timeout(Duration::from_secs(10 * 60), task).await {
         Ok(Ok(result)) => result,
         Ok(Err(err)) => Err(err.to_string()),
         Err(_) => Err(
-            "Переустановка и тесты не завершились за 30 минут. Проверьте окно UAC и повторите."
+            "Переустановка службы не завершилась за 10 минут. Проверьте окно UAC и повторите."
                 .into(),
         ),
     }
@@ -1734,6 +1688,33 @@ fn run_tests_elevated(_script: &Path) -> Result<String, String> {
     Err("Тесты Zapret доступны только в Windows".into())
 }
 
+/// Запускает тесты, когда служба zapret установлена: перед тестами она
+/// снимается вместе с драйверами, а в finally возвращается на ту же стратегию.
+fn run_tests_with_service(version_path: &str, strategy: &str) -> Result<String, String> {
+    let (input, stdout, stderr, code_path) = zapret_tests_paths()?;
+    let body =
+        build_tests_with_service_body(version_path, strategy, &input, &stdout, &stderr, &code_path);
+    let result = (|| {
+        run_elevated_script(&body)?;
+        let mut log = read_text_lossy(&stdout);
+        let err_text = read_text_lossy(&stderr);
+        if !err_text.trim().is_empty() {
+            log.push_str("\r\n");
+            log.push_str(&err_text);
+        }
+        let code = read_text_lossy(&code_path).trim().to_string();
+        if !code.is_empty() && code != "0" {
+            if log.trim().is_empty() {
+                return Err(format!("Тесты завершились с кодом {code} без вывода"));
+            }
+            log = format!("[код выхода {code}]\r\n{log}");
+        }
+        Ok(log)
+    })();
+    cleanup_files(&[&input, &stdout, &stderr, &code_path]);
+    result
+}
+
 fn run_zapret_tests_blocking(script: &Path) -> Result<String, String> {
     let log = if is_running_as_admin() {
         run_tests_plain(script)?
@@ -1765,7 +1746,14 @@ async fn run_zapret_tests(version_path: String) -> Result<String, String> {
 
     // Скрипт взаимодействует с ipset и запускает стратегии, поэтому даём
     // до 30 минут. Сам UI ждёт асинхронно и остаётся отзывчивым.
-    let task = tokio::task::spawn_blocking(move || run_zapret_tests_blocking(&script));
+    let task = tokio::task::spawn_blocking(move || {
+        // `test zapret.ps1` отказывается работать при установленной службе,
+        // поэтому её снимают на время тестов и возвращают в finally.
+        match read_installed_strategy_blocking() {
+            Ok(Some(strategy)) => run_tests_with_service(&version_path, &strategy),
+            _ => run_zapret_tests_blocking(&script),
+        }
+    });
     match tokio::time::timeout(Duration::from_secs(30 * 60), task).await {
         Ok(Ok(result)) => result,
         Ok(Err(err)) => Err(err.to_string()),
@@ -2119,7 +2107,7 @@ pub fn run() {
             get_game_filter_config, get_youtube_ws_mode, set_youtube_ws_mode,
             set_ipset_state, get_ipset_state,
             toggle_zapret_update_check, get_zapret_update_check_status, list_strategies, install_strategy,
-            get_installed_strategy, reinstall_and_test,
+            get_installed_strategy, reinstall_service,
             versions::smart_parse_domains, versions::clean_and_validate,
             versions::consolidate_subdomains, check_dead_domains,
             get_trash_files, restore_trash_file, empty_trash,
@@ -2650,8 +2638,8 @@ mod service_install_tests {
     }
 
     #[test]
-    fn reinstall_test_body_removes_service_before_tests_and_restores_it_after() {
-        let body = build_service_reinstall_test_body(
+    fn tests_with_service_body_removes_service_and_restores_it_after() {
+        let body = build_tests_with_service_body(
             r"C:\Zapret Test",
             "general (ALT11)",
             Path::new(r"C:\Temp\in"),

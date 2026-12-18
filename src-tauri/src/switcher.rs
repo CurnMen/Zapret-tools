@@ -1220,6 +1220,20 @@ fn detect_layout_mistake(
         return None;
     }
 
+    // Короткое русское слово, которого нет в русском словаре, — обычно
+    // недописанное слово или обрывок после удаления буквы. Английский список
+    // содержит мусорные токены («tu», «u», «t»), из-за которых «ег»
+    // превращалось в «tu» и раскладка уходила в английскую. Поэтому
+    // короткие слова RU→EN меняем только на настоящие английские слова.
+    if current_is_russian && word.chars().count() <= 2 {
+        let real_two_letter_english = word.chars().count() == 2
+            && (REAL_ENGLISH_SHORT_WORDS.contains(&corrected_normalized.as_str())
+                || list_contains_normalized(custom_opposite, &corrected_normalized));
+        if !real_two_letter_english {
+            return None;
+        }
+    }
+
     Some(Correction {
         typed_len: word.chars().count(),
         corrected,
@@ -1227,11 +1241,22 @@ fn detect_layout_mistake(
     })
 }
 
+/// Настоящие короткие английские слова. Английский список (google-10000)
+/// содержит много мусорных токенов из одной-двух букв («f», «ns», «tu», «u»),
+/// поэтому короткие слова проверяются по этому списку: настоящие английские
+/// слова не ломаются при EN→RU, а RU→EN-автозамена коротких слов разрешена
+/// только для них.
+const REAL_ENGLISH_SHORT_WORDS: &[&str] = &[
+    "a", "i", "am", "an", "as", "at", "be", "by", "do", "go", "ha", "he", "hi", "if", "in", "is",
+    "it", "me", "my", "no", "of", "oh", "ok", "on", "or", "so", "to", "up", "us", "we", "ye", "yo",
+    "vs", "er",
+];
+
 /// Настоящие короткие английские слова, которые случайно совпадают с русскими
 /// при переводе по клавишам («vs» → «мы», «er» → «ук», «ye» → «ну»).
 /// Их автозамена не трогает: иначе обычный английский текст ломается.
 fn is_real_english_short_word(word: &str) -> bool {
-    matches!(word, "vs" | "er" | "ye")
+    REAL_ENGLISH_SHORT_WORDS.contains(&word)
 }
 
 /// Перевод слова по позициям клавиш: `ghbdtn` -> `привет` и обратно.
@@ -2278,11 +2303,35 @@ mod switcher_tests {
         // Слово есть в словаре текущего языка — не трогаем.
         assert!(detect_layout_mistake("а", true, &dicts, &[], &[]).is_none());
 
-        // RU -> EN: «я» на клавише z.
-        let back = detect_layout_mistake("я", true, &dicts, &[], &[]).expect("must detect");
-        assert_eq!(back.corrected, "z");
-        assert!(!back.to_russian);
-        assert_eq!(back.typed_len, 1);
+        // RU -> EN: односимвольные обрывки не автозаменяем — «я» не должна
+        // превращаться в «z» (в английском списке полно мусорных букв).
+        assert!(detect_layout_mistake("я", true, &dicts, &[], &[]).is_none());
+    }
+
+    #[test]
+    fn does_not_fix_short_russian_fragments_to_english_junk() {
+        // «его» → удалили «о» → «ег»; в английском списке есть мусорный токен
+        // «tu», из-за которого обрывок слова уводил раскладку в английскую.
+        let dicts = load_dictionaries().expect("embedded dictionaries");
+        for fragment in ["ег", "г", "е", "ш", "ф", "т"] {
+            assert!(
+                detect_layout_mistake(fragment, true, &dicts, &[], &[]).is_none(),
+                "обрывок «{fragment}» не должен автозаменяться"
+            );
+        }
+        // Настоящие английские слова из двух букв, набранные в русской
+        // раскладке, по-прежнему исправляются.
+        for (typed, expected) in [("ру", "he"), ("шт", "in"), ("фт", "an"), ("тщ", "no")] {
+            let fix = detect_layout_mistake(typed, true, &dicts, &[], &[])
+                .unwrap_or_else(|| panic!("{typed} -> {expected}"));
+            assert_eq!(fix.corrected, expected);
+            assert!(!fix.to_russian);
+        }
+        // Пользовательский словарь важнее: добавленный «tu» разрешает замену.
+        let custom_en = vec!["tu".to_string()];
+        let fix = detect_layout_mistake("ег", true, &dicts, &[], &custom_en)
+            .expect("custom tu must allow ег -> tu");
+        assert_eq!(fix.corrected, "tu");
     }
 
     #[test]

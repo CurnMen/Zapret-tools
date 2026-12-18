@@ -530,7 +530,7 @@
           Стоп
         </button>
         <button id="reinstallServiceBtn" class="btn btn-secondary" type="button"
-                title="Восстановить стратегию из реестра на активной версии и проверить обход">
+                title="Восстановить стратегию из реестра на активной версии">
           <span class="spinner btn-spinner" id="reinstallServiceSpinner" hidden></span>
           <svg class="icon"><use href="#i-rotate"></use></svg>
           <span id="reinstallServiceLabel">Переустановить</span>
@@ -654,6 +654,10 @@
     <button class="tab" role="tab" aria-selected="false" aria-controls="tab-tools" data-tab="tools">
       <svg class="icon"><use href="#i-play"></use></svg>
       Инструменты
+    </button>
+    <button class="tab" role="tab" aria-selected="false" aria-controls="tab-tests" data-tab="tests">
+      <svg class="icon"><use href="#i-stethoscope"></use></svg>
+      Тесты
     </button>
     <button class="tab" role="tab" aria-selected="false" aria-controls="tab-diagnostics" data-tab="diagnostics">
       <svg class="icon"><use href="#i-alert"></use></svg>
@@ -800,11 +804,6 @@
           <p class="section-desc">Запуск blockcheck.cmd из папки blockcheck активной сборки</p>
         </div>
         <div class="inline-field actions-wrap">
-          <button id="runZapretTestsBtn" class="btn btn-secondary" type="button">
-            <span class="spinner btn-spinner" id="zapretTestsSpinner" hidden></span>
-            <svg class="icon"><use href="#i-play"></use></svg>
-            <span id="zapretTestsLabel">Запустить тесты Zapret</span>
-          </button>
           <button id="blockcheckBtn" class="btn btn-secondary" type="button">
             <svg class="icon"><use href="#i-stethoscope"></use></svg>
             Авто-подбор (Blockcheck)
@@ -988,6 +987,30 @@
         </div>
         <div class="exception-list" id="toolsList"></div>
         <p class="hint">Запуск выполняется с рабочей папкой сборки. «Остановить» завершает процесс, запущенный из этой папки.</p>
+      </div>
+    </div>
+  </div>
+
+  <div id="tab-tests" class="tab-content" role="tabpanel">
+    <div class="panel">
+      <div class="panel-head">
+        <div>
+          <h2 class="section-title">Тесты Zapret</h2>
+          <p class="section-desc">Встроенные тесты обхода из <code>utils\test zapret.ps1</code> активной сборки</p>
+        </div>
+        <button id="runZapretTestsBtn" class="btn btn-secondary" type="button">
+          <span class="spinner btn-spinner" id="zapretTestsSpinner" hidden></span>
+          <svg class="icon"><use href="#i-play"></use></svg>
+          <span id="zapretTestsLabel">Запустить тесты Zapret</span>
+        </button>
+      </div>
+
+      <div class="switcher-body">
+        <p class="hint" style="margin:0;">Тесты занимают до 30 минут: winws останавливается и запускается заново, IPSet на время тестов переключается в режим any. Установленная служба zapret на время тестов снимается и затем возвращается на ту же стратегию.</p>
+        <div class="notice">
+          <svg class="icon"><use href="#i-alert"></use></svg>
+          <span>Результат тестов выводится в консоль внизу окна. Если появится запрос Windows — подтвердите права администратора.</span>
+        </div>
       </div>
     </div>
   </div>

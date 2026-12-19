@@ -1214,9 +1214,16 @@ fn detect_layout_mistake(
         return None;
     }
     let corrected_normalized = normalize_for_lookup(&corrected);
-    let known_in_opposite = opposite.contains(&corrected_normalized)
-        || list_contains_normalized(custom_opposite, &corrected_normalized);
-    if corrected_normalized.is_empty() || !known_in_opposite {
+    // В начале или конце слова могут остаться знаки, которые в целевой
+    // раскладке так и остались знаками («ghbdtn&» → «привет?»). Словарь
+    // проверяем без них, иначе такое слово никогда не исправляется.
+    let corrected_lookup = corrected_normalized
+        .trim_matches(|c: char| !c.is_alphabetic())
+        .to_string();
+    let known_in_opposite = !corrected_lookup.is_empty()
+        && (opposite.contains(&corrected_lookup)
+            || list_contains_normalized(custom_opposite, &corrected_lookup));
+    if !known_in_opposite {
         return None;
     }
 
@@ -2268,6 +2275,27 @@ mod switcher_tests {
             convert_layout(&convert_layout("ghbdtn/", true), false),
             "ghbdtn/"
         );
+    }
+
+    #[test]
+    fn detects_word_with_target_punctuation() {
+        let dicts = load_dictionaries().expect("embedded dictionaries");
+
+        // «привет?» в английской раскладке: Shift+7 даёт `&`.
+        let fix =
+            detect_layout_mistake("ghbdtn&", false, &dicts, &[], &[]).expect("ghbdtn& -> привет?");
+        assert_eq!(fix.corrected, "привет?");
+        assert!(fix.to_russian);
+        assert_eq!(fix.typed_len, 7);
+
+        // «привет,» в английской раскладке: Shift+/ (клавиша «.») даёт `?`.
+        let fix =
+            detect_layout_mistake("ghbdtn?", false, &dicts, &[], &[]).expect("ghbdtn? -> привет,");
+        assert_eq!(fix.corrected, "привет,");
+        assert!(fix.to_russian);
+
+        // Знак без букв словарём не считается.
+        assert!(detect_layout_mistake("&", false, &dicts, &[], &[]).is_none());
     }
 
     #[test]

@@ -45,6 +45,37 @@ pub struct SwitcherConfig {
 pub struct Dictionaries {
     pub english: HashSet<String>,
     pub russian: HashSet<String>,
+    /// Отсортированные списки для быстрой проверки «начало слова».
+    english_sorted: Vec<String>,
+    russian_sorted: Vec<String>,
+}
+
+impl Dictionaries {
+    fn from_sets(english: HashSet<String>, russian: HashSet<String>) -> Self {
+        let mut english_sorted: Vec<String> = english.iter().cloned().collect();
+        english_sorted.sort();
+        let mut russian_sorted: Vec<String> = russian.iter().cloned().collect();
+        russian_sorted.sort();
+        Self {
+            english,
+            russian,
+            english_sorted,
+            russian_sorted,
+        }
+    }
+
+    /// Есть ли в словаре слово, которое начинается с `prefix`.
+    fn has_prefix(&self, russian: bool, prefix: &str) -> bool {
+        let sorted = if russian {
+            &self.russian_sorted
+        } else {
+            &self.english_sorted
+        };
+        let index = sorted.partition_point(|word| word.as_str() < prefix);
+        sorted
+            .get(index)
+            .is_some_and(|word| word.starts_with(prefix))
+    }
 }
 
 /// Словари вшиты в бинарник на этапе компиляции: внешние файлы и сеть не нужны.
@@ -579,7 +610,15 @@ fn run_switcher_listener(shared: Arc<Mutex<SwitcherState>>, app: tauri::AppHandl
                     }
                 }
 
-                if suppressed {
+                // Наша инъекция не нажимает пробел, Enter и Tab: во время
+                // подавления это пользовательские клавиши. Обрабатываем их,
+                // иначе буфер слова рассинхронизируется с экраном.
+                if suppressed
+                    && key != Key::Space
+                    && key != Key::Return
+                    && key != Key::KpReturn
+                    && key != Key::Tab
+                {
                     return;
                 }
 
@@ -677,6 +716,16 @@ fn run_switcher_listener(shared: Arc<Mutex<SwitcherState>>, app: tauri::AppHandl
                         }
                         if word.chars().count() < 64 {
                             word.push(ch);
+                            if try_live_layout_fix(
+                                &mut word,
+                                &mut word_russian,
+                                &shared_cb,
+                                &suppress_cb,
+                                &app_cb,
+                            ) {
+                                last_word = None;
+                                last_word_followed_by_space = false;
+                            }
                         }
                     }
                     None => {
@@ -832,6 +881,95 @@ fn handle_finished_word(
         end_suppression(&suppress_worker, my_suppress, if applied { 150 } else { 0 });
     });
     Some(corrected)
+}
+
+/// Пытается исправить слово, пока пользователь ещё печатает. Если слово
+/// заменено, буфер и язык слова обновляются, чтобы следующие буквы
+/// дописывались уже в новом языке.
+fn try_live_layout_fix(
+    word: &mut String,
+    word_russian: &mut bool,
+    shared: &Arc<Mutex<SwitcherState>>,
+    suppress_until: &Arc<AtomicU64>,
+    app: &tauri::AppHandle,
+) -> bool {
+    let (enabled, exclusions, word_exclusions, custom_ru, custom_en) = {
+        let s = lock_switcher(shared);
+        (
+            s.enabled,
+            s.exclusions.clone(),
+            s.word_exclusions.clone(),
+            s.custom_dict_ru.clone(),
+            s.custom_dict_en.clone(),
+        )
+    };
+    if !enabled {
+        return false;
+    }
+    let active_process = get_active_process_name();
+    if let Some(active) = active_process.as_deref() {
+        if exclusions.iter().any(|ex| exclusion_matches(active, ex)) {
+            return false;
+        }
+    }
+    let Some(dicts) = DICTIONARIES.get().and_then(|d| d.as_ref()) else {
+        return false;
+    };
+    let Some(fix) = detect_live_layout_mistake(
+        word,
+        *word_russian,
+        dicts,
+        &custom_ru,
+        &custom_en,
+        &word_exclusions,
+    ) else {
+        return false;
+    };
+
+    // Та же защита от «мигания», что и при правке готового слова.
+    if fix.to_russian == active_layout_is_russian() {
+        switcher_log(format!(
+            "skip live no-op: word={} corrected={} to_russian={} process='{}' | {}",
+            word_for_log(word, cfg!(debug_assertions)),
+            word_for_log(&fix.corrected, cfg!(debug_assertions)),
+            fix.to_russian,
+            active_process.as_deref().unwrap_or("?"),
+            layout_diagnostics()
+        ));
+        return false;
+    }
+
+    switcher_log(format!(
+        "live fix: word={} -> {} word_russian={} to_russian={} process='{}' | {}",
+        word_for_log(word, cfg!(debug_assertions)),
+        word_for_log(&fix.corrected, cfg!(debug_assertions)),
+        *word_russian,
+        fix.to_russian,
+        active_process.as_deref().unwrap_or("?"),
+        layout_diagnostics()
+    ));
+
+    let my_suppress = suppress_for(suppress_until, 400);
+    let suppress_worker = Arc::clone(suppress_until);
+    let paste = fix.corrected.clone();
+    let typed_len = fix.typed_len;
+    let to_russian = fix.to_russian;
+    let corrected = fix.corrected.clone();
+    let typed_word = word.clone();
+    let app_worker = app.clone();
+    std::thread::spawn(move || {
+        let applied = replace_word_live(typed_len, &paste, to_russian);
+        if applied {
+            remember_correction(typed_word);
+        } else {
+            notify_clipboard_failure(&app_worker);
+        }
+        end_suppression(&suppress_worker, my_suppress, if applied { 120 } else { 0 });
+    });
+
+    *word = corrected;
+    *word_russian = to_russian;
+    true
 }
 
 /// Слово для журнала: в релизе содержимое не пишем, только длину.
@@ -1264,6 +1402,80 @@ const REAL_ENGLISH_SHORT_WORDS: &[&str] = &[
 /// Их автозамена не трогает: иначе обычный английский текст ломается.
 fn is_real_english_short_word(word: &str) -> bool {
     REAL_ENGLISH_SHORT_WORDS.contains(&word)
+}
+
+/// Минимальная длина слова для предсказания раскладки по ходу ввода.
+const LIVE_MIN_CHARS: usize = 3;
+
+/// Предсказание раскладки по ходу ввода (как в Caramba): набранное слово
+/// ещё не закончено, но уже не является началом ни одного слова текущего
+/// языка, а его перевод по клавишам — начало слова другого языка.
+/// Например, `ghbd` → `прив`.
+fn detect_live_layout_mistake(
+    word: &str,
+    current_is_russian: bool,
+    dicts: &Dictionaries,
+    custom_ru: &[String],
+    custom_en: &[String],
+    word_exclusions: &[String],
+) -> Option<Correction> {
+    let word = word.trim();
+    let typed_len = word.chars().count();
+    if typed_len < LIVE_MIN_CHARS {
+        return None;
+    }
+    // Предсказание работает только по буквам: знаки пунктуации в буфере
+    // могут быть буквами другой раскладки, и здесь это только мешает.
+    let letters_only = if current_is_russian {
+        is_cyrillic_word(word)
+    } else {
+        is_latin_word(word) && word.chars().all(|c| c.is_ascii_alphabetic())
+    };
+    if !letters_only {
+        return None;
+    }
+
+    let normalized = normalize_for_lookup(word);
+    let opposite_is_russian = !current_is_russian;
+    let (custom_current, custom_opposite) = if current_is_russian {
+        (custom_ru, custom_en)
+    } else {
+        (custom_en, custom_ru)
+    };
+    let is_prefix_of = |list: &[String], prefix: &str| {
+        list.iter()
+            .any(|item| normalize_for_lookup(item).starts_with(prefix))
+    };
+
+    // Набранное — начало слова текущего языка, пользовательского словаря
+    // или слова-исключения: не вмешиваемся.
+    if dicts.has_prefix(current_is_russian, &normalized)
+        || is_prefix_of(custom_current, &normalized)
+        || is_prefix_of(word_exclusions, &normalized)
+    {
+        return None;
+    }
+
+    let corrected = convert_layout(word, opposite_is_russian);
+    if corrected == word {
+        return None;
+    }
+    let corrected_normalized = normalize_for_lookup(&corrected);
+    if corrected_normalized.is_empty() {
+        return None;
+    }
+    // Перевод должен быть началом слова другого языка.
+    let known_in_opposite = dicts.has_prefix(opposite_is_russian, &corrected_normalized)
+        || is_prefix_of(custom_opposite, &corrected_normalized);
+    if !known_in_opposite {
+        return None;
+    }
+
+    Some(Correction {
+        typed_len,
+        corrected,
+        to_russian: opposite_is_russian,
+    })
 }
 
 /// Перевод слова по позициям клавиш: `ghbdtn` -> `привет` и обратно.
@@ -2095,6 +2307,24 @@ fn replace_word(
     delete_trailing_space: bool,
     to_russian: bool,
 ) -> bool {
+    replace_word_inner(char_count, text, delete_trailing_space, to_russian, false)
+}
+
+/// Замена слова при предсказании раскладки по ходу ввода: раскладка
+/// переключается до Backspace'ов, а паузы короче — пользователь печатает дальше.
+#[cfg(windows)]
+fn replace_word_live(char_count: usize, text: &str, to_russian: bool) -> bool {
+    replace_word_inner(char_count, text, false, to_russian, true)
+}
+
+#[cfg(windows)]
+fn replace_word_inner(
+    char_count: usize,
+    text: &str,
+    delete_trailing_space: bool,
+    to_russian: bool,
+    switch_layout_first: bool,
+) -> bool {
     use enigo::{Direction, Enigo, Key, Keyboard, Settings};
 
     // 1. Готовим буфер ДО удаления: если он занят — просто пропускаем правку.
@@ -2108,6 +2338,11 @@ fn replace_word(
         return false;
     };
 
+    if switch_layout_first {
+        ensure_keyboard_layout(to_russian);
+        std::thread::sleep(Duration::from_millis(10));
+    }
+
     // 2. Удаляем набранное слово (и пробел, который его завершил).
     let deletions = char_count + usize::from(delete_trailing_space);
     for _ in 0..deletions {
@@ -2117,8 +2352,10 @@ fn replace_word(
         }
     }
 
-    ensure_keyboard_layout(to_russian);
-    std::thread::sleep(Duration::from_millis(30));
+    if !switch_layout_first {
+        ensure_keyboard_layout(to_russian);
+        std::thread::sleep(Duration::from_millis(30));
+    }
 
     // 3. Перед вставкой проверяем, что в буфере всё ещё наш текст. Пока шли
     //    Backspace'ы, буфер мог занять другой процесс (менеджер буфера, история
@@ -2152,6 +2389,11 @@ fn replace_word(
     _delete_trailing_space: bool,
     _to_russian: bool,
 ) -> bool {
+    false
+}
+
+#[cfg(not(windows))]
+fn replace_word_live(_char_count: usize, _text: &str, _to_russian: bool) -> bool {
     false
 }
 
@@ -2194,7 +2436,7 @@ pub(crate) fn load_dictionaries() -> Result<Dictionaries, String> {
         return Err(format!("русский словарь пуст ({} слов)", russian.len()));
     }
 
-    Ok(Dictionaries { english, russian })
+    Ok(Dictionaries::from_sets(english, russian))
 }
 
 #[cfg(test)]
@@ -2299,11 +2541,65 @@ mod switcher_tests {
     }
 
     #[test]
+    fn predicts_layout_while_typing() {
+        let dicts = load_dictionaries().expect("embedded dictionaries");
+
+        // «ghbd» в английской раскладке — начало «прив…» («привет»).
+        let fix =
+            detect_live_layout_mistake("ghbd", false, &dicts, &[], &[], &[]).expect("ghbd -> прив");
+        assert_eq!(fix.corrected, "прив");
+        assert!(fix.to_russian);
+        assert_eq!(fix.typed_len, 4);
+
+        // «rfr» в английской раскладке — «как».
+        let fix =
+            detect_live_layout_mistake("rfr", false, &dicts, &[], &[], &[]).expect("rfr -> как");
+        assert_eq!(fix.corrected, "как");
+
+        // Регистр сохраняется.
+        let fix =
+            detect_live_layout_mistake("Ghbd", false, &dicts, &[], &[], &[]).expect("Ghbd -> Прив");
+        assert_eq!(fix.corrected, "Прив");
+
+        // Слишком короткие обрывки не трогаем.
+        assert!(detect_live_layout_mistake("gh", false, &dicts, &[], &[], &[]).is_none());
+        // Начало английского слова и готовое слово — не трогаем.
+        assert!(detect_live_layout_mistake("hel", false, &dicts, &[], &[], &[]).is_none());
+        assert!(detect_live_layout_mistake("hello", false, &dicts, &[], &[], &[]).is_none());
+        // Мусор без слова в другом языке — не трогаем.
+        assert!(detect_live_layout_mistake("qwe", false, &dicts, &[], &[], &[]).is_none());
+
+        // Русские слова и их начала не трогаем.
+        assert!(detect_live_layout_mistake("прив", true, &dicts, &[], &[], &[]).is_none());
+        assert!(detect_live_layout_mistake("как", true, &dicts, &[], &[], &[]).is_none());
+
+        // Английское слово, набранное в русской раскладке: «руддщ» → «hello».
+        let fix = detect_live_layout_mistake("руддщ", true, &dicts, &[], &[], &[])
+            .expect("руддщ -> hello");
+        assert_eq!(fix.corrected, "hello");
+        assert!(!fix.to_russian);
+
+        // Слово-исключение защищает свои начала.
+        let exclusions = vec!["ghbdtn".to_string()];
+        assert!(detect_live_layout_mistake("ghbd", false, &dicts, &[], &[], &exclusions).is_none());
+
+        // Пользовательский словарь работает так же, как базовый.
+        let small = Dictionaries::from_sets(
+            parse_english_dictionary("hello\n"),
+            parse_russian_dictionary(""),
+        );
+        let custom_ru = vec!["привет".to_string()];
+        let fix = detect_live_layout_mistake("ghbd", false, &small, &custom_ru, &[], &[])
+            .expect("custom привет must allow ghbd");
+        assert_eq!(fix.corrected, "прив");
+    }
+
+    #[test]
     fn detects_word_with_punctuation_keys() {
-        let dicts = Dictionaries {
-            english: parse_english_dictionary("hello\nworld\n"),
-            russian: parse_russian_dictionary("привет 100\nюбка 50\n"),
-        };
+        let dicts = Dictionaries::from_sets(
+            parse_english_dictionary("hello\nworld\n"),
+            parse_russian_dictionary("привет 100\nюбка 50\n"),
+        );
 
         let fix = detect_layout_mistake(".,rf", false, &dicts, &[], &[]).expect("must detect");
         assert_eq!(fix.corrected, "юбка");
@@ -2315,10 +2611,10 @@ mod switcher_tests {
     fn detects_single_character_word() {
         // Односимвольные слова («а», «в», «у», «я») тоже исправляются:
         // длину больше не проверяем, решает словарь противоположного языка.
-        let dicts = Dictionaries {
-            english: parse_english_dictionary("a\nb\nz\n"),
-            russian: parse_russian_dictionary("а 100\nв 90\n"),
-        };
+        let dicts = Dictionaries::from_sets(
+            parse_english_dictionary("a\nb\nz\n"),
+            parse_russian_dictionary("а 100\nв 90\n"),
+        );
 
         let fix = detect_layout_mistake("f", false, &dicts, &[], &[]).expect("must detect");
         assert_eq!(fix.corrected, "а");
@@ -2457,10 +2753,10 @@ mod switcher_tests {
 
     #[test]
     fn detects_wrong_layout_word() {
-        let dicts = Dictionaries {
-            english: parse_english_dictionary("hello\nworld\n"),
-            russian: parse_russian_dictionary("привет 100\nмир 50\n"),
-        };
+        let dicts = Dictionaries::from_sets(
+            parse_english_dictionary("hello\nworld\n"),
+            parse_russian_dictionary("привет 100\nмир 50\n"),
+        );
 
         let fix = detect_layout_mistake("ghbdtn", false, &dicts, &[], &[]).expect("must detect");
         assert_eq!(fix.corrected, "привет");
@@ -2475,10 +2771,10 @@ mod switcher_tests {
 
     #[test]
     fn custom_dictionary_is_used_for_detection_and_suggestion() {
-        let dicts = Dictionaries {
-            english: parse_english_dictionary("hello\n"),
-            russian: parse_russian_dictionary("привет 100\n"),
-        };
+        let dicts = Dictionaries::from_sets(
+            parse_english_dictionary("hello\n"),
+            parse_russian_dictionary("привет 100\n"),
+        );
 
         // Пара, которой нет в базовых словарях.
         let typed = "rdflhjlbswbkzwbz";

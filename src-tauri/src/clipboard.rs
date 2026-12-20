@@ -19,10 +19,11 @@
 use std::mem::size_of;
 use std::thread::sleep;
 use std::time::Duration;
+use windows::core::PCWSTR;
 use windows::Win32::Foundation::{GlobalFree, HANDLE, HGLOBAL};
 use windows::Win32::System::DataExchange::{
     CloseClipboard, EmptyClipboard, EnumClipboardFormats, GetClipboardData,
-    GetClipboardSequenceNumber, OpenClipboard, SetClipboardData,
+    GetClipboardSequenceNumber, OpenClipboard, RegisterClipboardFormatW, SetClipboardData,
 };
 use windows::Win32::System::Memory::{
     GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock, GMEM_MOVEABLE,
@@ -32,6 +33,14 @@ use crate::switcher_log;
 
 /// CF_UNICODETEXT из WinUser.h (стабильное значение Win32 API).
 const CF_UNICODETEXT: u32 = 13;
+/// Форматы, которые запрещают истории буфера (Win+V) и облачному буферу
+/// записывать наш служебный текст. Без них каждая правка раскладки и каждый
+/// возврат прежнего текста добавляли бы запись в историю.
+const HISTORY_EXCLUSION_FORMATS: [&str; 3] = [
+    "ExcludeClipboardContentFromMonitorProcessing",
+    "CanIncludeInClipboardHistory",
+    "CanUploadToCloudClipboard",
+];
 const OPEN_ATTEMPTS: u32 = 3;
 const RETRY_DELAY: Duration = Duration::from_millis(50);
 /// Предохранитель от незакрытой строки в чужом буфере.
@@ -177,6 +186,43 @@ pub fn sequence_number() -> u32 {
     unsafe { GetClipboardSequenceNumber() }
 }
 
+/// Регистрирует формат буфера по имени; 0 — имя не принято системой.
+fn register_format(name: &str) -> u32 {
+    let wide: Vec<u16> = name.encode_utf16().chain(std::iter::once(0)).collect();
+    // SAFETY: строка с нулевым терминатором живёт до конца вызова.
+    unsafe { RegisterClipboardFormatW(PCWSTR(wide.as_ptr())) }
+}
+
+/// Помечает содержимое буфера как служебное: истории (Win+V) и облачному
+/// буферу оно не нужно. Вызывается при открытом буфере после SetClipboardData.
+///
+/// SAFETY-условие для вызывающего: буфер обмена открыт.
+unsafe fn mark_excluded_from_history() {
+    for name in HISTORY_EXCLUSION_FORMATS {
+        let format = register_format(name);
+        if format == 0 {
+            continue;
+        }
+        let Ok(hmem) = GlobalAlloc(GMEM_MOVEABLE, size_of::<u32>()) else {
+            continue;
+        };
+        let ptr = GlobalLock(hmem) as *mut u32;
+        if ptr.is_null() {
+            // SAFETY: блок ещё не передан системе, освобождаем сами.
+            let _ = GlobalFree(hmem);
+            continue;
+        }
+        // Значение 0 — «не включать»; само присутствие формата
+        // ExcludeClipboardContentFromMonitorProcessing уже запрещает захват.
+        *ptr = 0;
+        let _ = GlobalUnlock(hmem);
+        if SetClipboardData(format, HANDLE(hmem.0)).is_err() {
+            // SAFETY: система не забрала блок — освобождаем сами.
+            let _ = GlobalFree(hmem);
+        }
+    }
+}
+
 /// Кладёт Unicode-текст в буфер. `false` — не удалось после всех попыток.
 pub fn set_text(text: &str) -> bool {
     let mut wide: Vec<u16> = text.encode_utf16().collect();
@@ -219,6 +265,9 @@ pub fn set_text(text: &str) -> bool {
                 let _ = GlobalFree(hmem);
                 return false;
             }
+            // Буфер всё ещё открыт: помечаем запись служебной, чтобы она
+            // не попала в историю буфера (Win+V) и облачный буфер.
+            mark_excluded_from_history();
             true
         }
     })
@@ -236,7 +285,20 @@ pub fn clear() -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{capacity_for, MAX_TEXT_CHARS};
+    use super::{capacity_for, register_format, HISTORY_EXCLUSION_FORMATS, MAX_TEXT_CHARS};
+
+    #[test]
+    fn history_exclusion_formats_are_registered() {
+        // Имена форматов должны приниматься Windows: иначе история буфера
+        // снова начнёт записывать служебные слова свитчера.
+        for name in HISTORY_EXCLUSION_FORMATS {
+            assert_ne!(
+                register_format(name),
+                0,
+                "формат не зарегистрирован: {name}"
+            );
+        }
+    }
 
     #[test]
     fn zero_size_block_is_invalid() {

@@ -173,18 +173,18 @@
   }
 
   function renderNav() {
-    const nav = $id('addonNav');
+    const tabs = $id('addonTabs');
     const enabled = addons.filter((item) => item.enabled);
-    if (!enabled.length) {
-      nav.innerHTML = '<div class="addon-nav-empty">Установленных аддонов нет</div>';
-    } else {
-      nav.innerHTML = enabled.map((addon) => `
-        <button class="addon-nav-item ${activeView === addon.id ? 'active' : ''}" type="button" data-view="${escapeHtml(addon.id)}" title="${escapeHtml(addon.description || addon.name)}">
+    const addonTabs = enabled.map((addon) => `
+        <button class="workspace-tab ${activeView === addon.id ? 'active' : ''}" type="button" data-view="${escapeHtml(addon.id)}" title="${escapeHtml(addon.description || addon.name)}">
           ${iconHtml(addon)}
-          <span class="addon-nav-name">${escapeHtml(addon.name)}</span>
+          <span class="addon-tab-name">${escapeHtml(addon.name)}</span>
         </button>`).join('');
-    }
-    $id('openManagerBtn').classList.toggle('active', activeView === 'manager');
+    tabs.innerHTML = addonTabs + `
+        <button id="openManagerBtn" class="workspace-tab hub-tab-manager ${activeView === 'manager' ? 'active' : ''}" type="button" data-view="manager" title="Управление аддонами">
+          <svg class="icon"><use href="#i-settings"></use></svg>
+          <span class="addon-tab-name">Аддоны</span>
+        </button>`;
   }
 
   function renderManager() {
@@ -440,11 +440,12 @@
       $id('addonsDirHint').textContent = 'Папка аддонов: ' + dir;
     }).catch(() => { /* подсказка не критична */ });
 
-    $id('addonNav').addEventListener('click', (event) => {
+    $id('addonTabs').addEventListener('click', (event) => {
       const button = event.target.closest('[data-view]');
-      if (button) openAddon(button.dataset.view);
+      if (!button) return;
+      if (button.dataset.view === 'manager') showManager();
+      else openAddon(button.dataset.view);
     });
-    $id('openManagerBtn').onclick = showManager;
     $id('installAddonBtn').onclick = installAddonFromDialog;
     $id('addonList').addEventListener('click', (event) => {
       const restart = event.target.closest('[data-addon-restart]');

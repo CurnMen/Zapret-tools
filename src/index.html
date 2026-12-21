@@ -407,8 +407,44 @@
     .toast-container { transition: bottom 220ms var(--ease); }
     body.has-log-drawer .toast-container { bottom: 56px; }
     body.log-drawer-open .toast-container { bottom: var(--log-drawer-space, 220px); }
+
+    /* --- Хаб и аддоны --- */
+    .hub-body { display: flex; gap: 12px; flex: 1 1 auto; min-height: 0; }
+    .hub-sidebar { display: flex; flex-direction: column; flex: none; width: 200px; min-height: 0; padding: 8px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-lg); }
+    .hub-sidebar-title { padding: 4px 8px 8px; font-size: 11px; line-height: 16px; color: var(--text-3); }
+    .addon-nav { display: flex; flex-direction: column; gap: 4px; flex: 1 1 auto; min-height: 0; overflow-y: auto; }
+    .addon-nav-item { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 34px; padding: 6px 8px; background: transparent; border: 1px solid transparent; border-radius: 8px; color: var(--text-2); font: 500 12px/16px var(--font-ui); text-align: left; cursor: pointer; transition: color 140ms var(--ease), background 140ms var(--ease), border-color 140ms var(--ease); }
+    .addon-nav-item:hover { background: var(--surface-raised); color: var(--text); }
+    .addon-nav-item.active { background: var(--surface-raised); border-color: var(--line-strong); color: var(--text); box-shadow: inset 2px 0 0 var(--accent); }
+    .addon-nav-item .icon { width: 16px; height: 16px; flex: none; }
+    .addon-nav-icon { width: 16px; height: 16px; flex: none; object-fit: contain; border-radius: 4px; }
+    .addon-nav-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .addon-nav-empty { padding: 6px 8px; font-size: 11px; line-height: 16px; color: var(--text-3); }
+    .hub-sidebar-footer { flex: none; margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line); }
+    .hub-main { display: flex; flex-direction: column; flex: 1 1 auto; min-width: 0; min-height: 0; }
+    .addon-view { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; }
+    .addon-view[hidden] { display: none; }
+    .manager-view { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; gap: 12px; overflow-y: auto; padding-right: 2px; }
+    .manager-view[hidden] { display: none; }
+    .manager-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex: none; }
+    .addon-list { display: flex; flex-direction: column; gap: 8px; flex: none; }
+    .addon-card { display: flex; align-items: flex-start; gap: 12px; padding: 12px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-lg); }
+    .addon-card-icon { display: grid; place-items: center; width: 36px; height: 36px; flex: none; background: var(--surface-raised); border: 1px solid var(--line); border-radius: 9px; color: var(--accent); }
+    .addon-card-icon .addon-nav-icon { width: 24px; height: 24px; }
+    .addon-card-body { flex: 1 1 auto; min-width: 0; }
+    .addon-card-title { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; color: var(--text); font-weight: 600; }
+    .addon-card-version { font: 400 11px/16px var(--font-mono); color: var(--text-3); }
+    .addon-card-desc { margin-top: 2px; color: var(--text-2); font-size: 12px; line-height: 18px; }
+    .addon-card-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
+    .hub-settings { padding: 12px; flex: none; }
+    .hub-settings .status-row { padding: 6px 0; flex-wrap: wrap; }
+    .empty-state { padding: 24px 12px; text-align: center; color: var(--text-3); font-size: 12px; line-height: 18px; border: 1px dashed var(--line-strong); border-radius: var(--radius-lg); }
+    .addon-status { display: inline-flex; align-items: center; gap: 6px; font: 400 11px/16px var(--font-ui); color: var(--text-3); }
+    .addon-status .status-dot.on { background: var(--positive); }
+    @media (max-width: 900px) { .hub-sidebar { width: 168px; } }
   </style>
 </head>
+
 <body>
 <svg class="sprite" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
   <symbol id="i-shuffle" viewBox="0 0 24 24"><path d="M2 18h1.4c1.3 0 2.5-.6 3.3-1.7l6.1-8.6c.8-1.1 2-1.7 3.3-1.7H22"/><path d="m18 2 4 4-4 4"/><path d="M2 6h1.9c1.5 0 2.9.9 3.6 2.2"/><path d="M22 18h-5.9c-1.3 0-2.6-.7-3.3-1.8l-.5-.8"/><path d="m18 14 4 4-4 4"/></symbol>
@@ -443,10 +479,10 @@
 <div class="container">
   <header class="app-header">
     <div class="brand">
-      <span class="brand-mark"><svg class="icon"><use href="#i-shuffle"></use></svg></span>
+      <span class="brand-mark"><svg class="icon"><use href="#i-layers"></use></svg></span>
       <div class="brand-text">
         <h1>Zapret Tools</h1>
-        <p class="sub">Управление сборками, списками и службой Zapret</p>
+        <p class="sub">Хаб с аддонами</p>
       </div>
     </div>
     <div class="header-actions">
@@ -457,712 +493,44 @@
     </div>
   </header>
 
-  <div class="workspace-tabs" role="tablist" aria-label="Раздел приложения">
-    <button class="workspace-tab active" role="tab" aria-selected="true" aria-controls="workspace-zapret" data-workspace="zapret">
-      <svg class="icon"><use href="#i-layers"></use></svg>
-      Zapret
-    </button>
-    <button class="workspace-tab" role="tab" aria-selected="false" aria-controls="workspace-switcher" data-workspace="switcher">
-      <svg class="icon"><use href="#i-keyboard"></use></svg>
-      Свитчер
-      <span class="tab-badge" id="switcherSuggestBadge" hidden></span>
-    </button>
-  </div>
-
-  <div id="workspace-zapret" class="workspace active" role="tabpanel">
-  <div class="status-panel">
-    <div id="rootBar" class="status-row root-bar">
-      <div class="status">
-        <span class="meta-label">Папка Zapret</span>
-        <span class="status-value" id="rootStatus">Не выбрана</span>
-      </div>
-      <div class="bar-actions">
-        <button id="connectRootBtn" class="btn btn-secondary" type="button" title="ПКМ: создать ярлык в меню Пуск">
-          <svg class="icon"><use href="#i-folder"></use></svg>
-          <span id="connectRootLabel">Выбрать папку</span>
-        </button>
-        <div class="quick-actions" id="quickActions" style="display:none;">
-          <button id="btnOpenRoot" class="btn btn-ghost" type="button">
-            <svg class="icon"><use href="#i-folder-open"></use></svg>
-            Открыть
-          </button>
-        </div>
-      </div>
-      <div id="activeVersionBadge" class="badge" style="display:none;">
-        <svg class="icon"><use href="#i-check"></use></svg>
-        <span id="activeVersionText"></span>
-      </div>
-    </div>
-
-    <div id="runningBar" class="status-row">
-      <div class="status">
-        <span class="meta-label">Процесс</span>
-        <span class="status-value" id="runningStatus">Проверка ядра zapret</span>
-      </div>
-      <button id="btnOpenRunning" class="btn btn-secondary" type="button">
-        <svg class="icon"><use href="#i-folder-open"></use></svg>
-        Папка версии
-      </button>
-    </div>
-
-    <div class="status-row">
-      <div class="status">
-        <span class="meta-label">Служба Windows</span>
-        <span class="status-value">Установка, запуск и остановка</span>
-      </div>
-      <div class="select-wrap">
-        <select id="strategySelect" aria-label="Стратегия">
-          <option value="">Стратегия не выбрана</option>
-        </select>
-        <svg class="icon select-chevron"><use href="#i-chevron-down"></use></svg>
-      </div>
-      <div class="bar-actions">
-        <button id="btnSrvInstall" class="btn btn-secondary" type="button">
+  <div class="hub-body">
+    <aside class="hub-sidebar">
+      <div class="hub-sidebar-title">Аддоны</div>
+      <nav id="addonNav" class="addon-nav" aria-label="Установленные аддоны"></nav>
+      <div class="hub-sidebar-footer">
+        <button id="openManagerBtn" class="addon-nav-item" type="button" title="Управление аддонами">
           <svg class="icon"><use href="#i-settings"></use></svg>
-          Установить
-        </button>
-        <button id="btnSrvStart" class="btn btn-secondary" type="button">
-          <svg class="icon"><use href="#i-play"></use></svg>
-          Старт
-        </button>
-        <button id="btnSrvStop" class="btn btn-secondary" type="button">
-          <svg class="icon"><use href="#i-square"></use></svg>
-          Стоп
-        </button>
-        <button id="reinstallServiceBtn" class="btn btn-secondary" type="button"
-                title="Восстановить стратегию из реестра на активной версии">
-          <span class="spinner btn-spinner" id="reinstallServiceSpinner" hidden></span>
-          <svg class="icon"><use href="#i-rotate"></use></svg>
-          <span id="reinstallServiceLabel">Переустановить</span>
-        </button>
-        <button id="btnSrvRemove" class="btn btn-danger" type="button">
-          <svg class="icon"><use href="#i-trash"></use></svg>
-          Удалить
+          <span class="addon-nav-name">Аддоны</span>
         </button>
       </div>
-    </div>
-
-    <button id="extraSettingsToggle" class="settings-toggle" type="button" aria-expanded="false" aria-controls="extraSettings">
-      <svg class="icon settings-chevron"><use href="#i-chevron-down"></use></svg>
-      <span>Настройки службы</span>
-      <span class="settings-summary" id="extraSettingsSummary"></span>
-    </button>
-    <div id="extraSettings" class="extra-settings" hidden>
-
-    <div class="filter-bar status-row" id="filterBar" style="display:none;">
-      <div class="status-inline">
-        <span class="meta-label">Фильтры</span>
-      </div>
-      <label class="switch">
-        <input type="checkbox" id="toggleGame">
-        <span class="switch-track"><span class="switch-thumb"></span></span>
-        <span>Game Filter</span>
-      </label>
-      <div class="select-wrap">
-        <select id="ipsetState" aria-label="IPSet Filter">
-          <option value="loaded">IPSet: загружен</option>
-          <option value="none">IPSet: выключен</option>
-          <option value="any">IPSet: все IP</option>
-        </select>
-        <svg class="select-chevron"><use href="#i-chevron-down"></use></svg>
-      </div>
-    </div>
-
-    <div class="filter-ports status-row" id="gameFilterPorts">
-      <div class="status-inline">
-        <span class="meta-label">Порты</span>
-      </div>
-      <div class="select-wrap">
-        <select id="gameFilterMode" aria-label="Протокол Game Filter">
-          <option value="all">TCP + UDP</option>
-          <option value="tcp">Только TCP</option>
-          <option value="udp">Только UDP</option>
-        </select>
-        <svg class="select-chevron"><use href="#i-chevron-down"></use></svg>
-      </div>
-      <div class="port-field" id="gameFilterTcpField">
-        <label class="port-label" for="gameFilterTcp">TCP</label>
-        <input class="input port-input" type="text" id="gameFilterTcp" value="1024-65535" spellcheck="false" autocomplete="off" aria-describedby="gameFilterHint">
-      </div>
-      <div class="port-field" id="gameFilterUdpField">
-        <label class="port-label" for="gameFilterUdp">UDP</label>
-        <input class="input port-input" type="text" id="gameFilterUdp" value="1024-65535" spellcheck="false" autocomplete="off" aria-describedby="gameFilterHint">
-      </div>
-      <button class="btn btn-secondary" type="button" id="gameFilterApply">Применить</button>
-      <span class="hint" id="gameFilterHint" style="margin:0;">Диапазон вида <code>1024-65535</code> или список.</span>
-    </div>
-
-    <div class="status-row" id="youtubeWsRow">
-      <div class="status-inline">
-        <span class="meta-label">YouTube WS</span>
-      </div>
-      <div class="select-wrap">
-        <select id="youtubeWsMode" aria-label="Режим YouTube WS">
-          <option value="ws-disorder">ws-disorder</option>
-          <option value="ws-disorder2">ws-disorder2</option>
-          <option value="ws-fake">ws-fake</option>
-          <option value="disabled">выключен</option>
-        </select>
-        <svg class="select-chevron"><use href="#i-chevron-down"></use></svg>
-      </div>
-      <span class="hint" style="margin:0;">Профиль googlevideo: помогает прогрузке видео ценой скорости.</span>
-    </div>
-
-    <div class="status-row updates-row" id="updatesRow">
-      <div class="status-inline">
-        <span class="meta-label">Обновления</span>
-      </div>
-      <label class="switch" title="Создает флаг для service.bat">
-        <input type="checkbox" id="toggleZapretUpdates" disabled>
-        <span class="switch-track"><span class="switch-thumb"></span></span>
-        <span>Авто-проверка Zapret</span>
-      </label>
-      <label class="switch" title="Проверять новые версии Zapret Tools при запуске">
-        <input type="checkbox" id="toggleAppUpdates">
-        <span class="switch-track"><span class="switch-thumb"></span></span>
-        <span>Авто-проверка Zapret Tools</span>
-      </label>
-    </div>
-    </div>
-  </div>
-
-  <div class="tabs" role="tablist" aria-label="Разделы">
-    <button class="tab active" role="tab" aria-selected="true" aria-controls="tab-lists" data-tab="lists">
-      <svg class="icon"><use href="#i-list"></use></svg>
-      Списки
-    </button>
-    <button class="tab" role="tab" aria-selected="false" aria-controls="tab-import" data-tab="import">
-      <svg class="icon"><use href="#i-download"></use></svg>
-      Импорт
-    </button>
-    <button class="tab" role="tab" aria-selected="false" aria-controls="tab-versions" data-tab="versions">
-      <svg class="icon"><use href="#i-layers"></use></svg>
-      Версии
-    </button>
-    <button class="tab" role="tab" aria-selected="false" aria-controls="tab-trash" data-tab="trash">
-      <svg class="icon"><use href="#i-trash"></use></svg>
-      Корзина
-    </button>
-    <button class="tab" role="tab" aria-selected="false" aria-controls="tab-network" data-tab="network">
-      <svg class="icon"><use href="#i-settings"></use></svg>
-      Сеть
-    </button>
-    <button class="tab" role="tab" aria-selected="false" aria-controls="tab-hosts" data-tab="hosts">
-      <svg class="icon"><use href="#i-list"></use></svg>
-      Hosts
-    </button>
-    <button class="tab" role="tab" aria-selected="false" aria-controls="tab-tools" data-tab="tools">
-      <svg class="icon"><use href="#i-play"></use></svg>
-      Инструменты
-    </button>
-    <button class="tab" role="tab" aria-selected="false" aria-controls="tab-tests" data-tab="tests">
-      <svg class="icon"><use href="#i-stethoscope"></use></svg>
-      Тесты
-    </button>
-    <button class="tab" role="tab" aria-selected="false" aria-controls="tab-diagnostics" data-tab="diagnostics">
-      <svg class="icon"><use href="#i-alert"></use></svg>
-      Диагностика
-    </button>
-  </div>
-
-  <div id="tab-lists" class="tab-content active" role="tabpanel">
-    <div id="listsContent" style="display:none;">
-      <div class="lists-layout">
-        <aside class="sidebar">
-          <div class="file-list" id="fileList" aria-label="Файлы списков"></div>
-          <div class="tool-box">
-            <div class="tool-title">
-              <svg class="icon"><use href="#i-refresh"></use></svg>
-              <span>Обновление ядра Zapret</span>
-            </div>
-            <div class="tool-group">
-              <button id="updateZapretBtn" class="btn btn-secondary btn-block" type="button"
-                      title="Скачать новую сборку Zapret и перенести в неё ваши списки">
-                <svg class="icon"><use href="#i-download"></use></svg>
-                <span id="updateZapretLabel">Обновить Zapret</span>
-              </button>
-              <p class="tool-hint">Перенесет ваши списки в новую версию</p>
-            </div>
-          </div>
-        </aside>
-
-        <section class="file-editor">
-          <div class="editor-head">
-            <h3 id="currentFileName">Файл не выбран</h3>
-          </div>
-
-          <div class="input-group">
-            <div class="search-field">
-              <svg class="icon"><use href="#i-search"></use></svg>
-              <input class="input" type="text" id="searchInput" placeholder="Поиск по файлу" aria-label="Поиск по файлу">
-            </div>
-            <button id="searchBtn" class="btn btn-secondary" type="button">Найти</button>
-            <button id="searchNextBtn" class="btn btn-secondary" type="button" title="Следующее совпадение">
-              <svg class="icon"><use href="#i-arrow-down"></use></svg>
-              Далее
-            </button>
-          </div>
-
-          <div class="input-group">
-            <input class="input" type="text" id="quickInput" placeholder="Домены или IP, можно списком (Enter — добавить)">
-            <button id="quickAddBtn" class="btn btn-secondary" type="button">
-              <svg class="icon"><use href="#i-plus"></use></svg>
-              Добавить
-            </button>
-          </div>
-
-          <div class="editor-container" id="editorContainer">
-            <div id="fileLoading" class="loading-overlay"><span class="spinner"></span>Загрузка файла</div>
-            <div class="line-numbers" id="lineNumbers">1</div>
-            <textarea id="fileContent" wrap="off" placeholder="Содержимое файла" spellcheck="false"></textarea>
-          </div>
-
-          <div class="editor-meta">
-            <span id="fileStats">Строк: 0</span>
-            <span id="errorIndicator" class="error-indicator">
-              <svg class="icon"><use href="#i-alert"></use></svg>
-              Есть ошибки
-            </span>
-          </div>
-
-          <div class="editor-actions">
-            <div class="actions-start">
-              <button id="cleanValidateBtn" class="btn btn-secondary" type="button">
-                <svg class="icon"><use href="#i-wand"></use></svg>
-                Очистить и проверить
-              </button>
-              <button id="consolidateBtn" class="btn btn-secondary" type="button" title="Оставить только корневые домены и убрать дубли">
-                <svg class="icon"><use href="#i-minimize"></use></svg>
-                Сжать поддомены
-              </button>
-              <button id="checkDomainsBtn" class="btn btn-secondary" type="button" title="HEAD-запрос к каждому домену">
-                <span class="spinner btn-spinner" id="checkDomainsSpinner" hidden></span>
-                <svg class="icon"><use href="#i-stethoscope"></use></svg>
-                Проверить доступность
-              </button>
-            </div>
-            <button id="saveFileBtn" class="btn btn-primary" type="button" title="Сохранить файл (Ctrl+S)">
-              <svg class="icon"><use href="#i-save"></use></svg>
-              Сохранить файл
-            </button>
-          </div>
-
-          <div id="fileLog" class="log"></div>
-        </section>
-      </div>
-    </div>
-  </div>
-  <div id="tab-import" class="tab-content" role="tabpanel">
-    <div class="panel">
-      <div class="panel-head">
-        <div>
-          <h2 class="section-title">Объединение папок</h2>
-          <p class="section-desc">Слияние txt-списков из старой сборки в новую</p>
-        </div>
-      </div>
-      <div class="import-stack">
-        <div class="folder-row">
-          <span class="folder-role">Источник</span>
-          <button id="pickOld" class="btn btn-secondary btn-sm" type="button">
-            <svg class="icon"><use href="#i-folder"></use></svg>
-            Старая папка
-          </button>
-          <span id="oldName" class="name">Не выбрана</span>
-        </div>
-        <div class="folder-row">
-          <span class="folder-role">Назначение</span>
-          <button id="pickNew" class="btn btn-secondary btn-sm" type="button">
-            <svg class="icon"><use href="#i-folder"></use></svg>
-            Новая папка
-          </button>
-          <span id="newName" class="name">Не выбрана</span>
-        </div>
-      </div>
-      <button id="mergeBtn" class="btn btn-strong" type="button" disabled>
-        <svg class="icon"><use href="#i-merge"></use></svg>
-        Объединить папки
-      </button>
-      <div id="log" class="log" style="margin-top:12px;"></div>
-    </div>
-  </div>
-
-  <div id="tab-versions" class="tab-content" role="tabpanel">
-    <div class="section-bar">
-      <div>
-        <h2 class="section-title">Версии Zapret</h2>
-        <p class="section-desc">Сканирование папки и выбор активной сборки</p>
-      </div>
-      <button id="scanVersionsBtn" class="btn btn-secondary" type="button">
-        <svg class="icon"><use href="#i-refresh"></use></svg>
-        Сканировать
-      </button>
-    </div>
-      <div class="versions-list" id="versionsList"></div>
-      <div class="section-bar" style="margin-top:16px;">
-        <div>
-          <h2 class="section-title">Авто-подбор стратегии</h2>
-          <p class="section-desc">Запуск blockcheck.cmd из папки blockcheck активной сборки</p>
-        </div>
-        <div class="inline-field actions-wrap">
-          <button id="blockcheckBtn" class="btn btn-secondary" type="button">
-            <svg class="icon"><use href="#i-stethoscope"></use></svg>
-            Авто-подбор (Blockcheck)
-          </button>
-        </div>
-      </div>
-    </div>
-
-  <div id="tab-trash" class="tab-content" role="tabpanel">
-    <div class="section-bar">
-      <div>
-        <h2 class="section-title">Корзина</h2>
-        <p class="section-desc">Удалённые строки хранятся в папке <code>zapret_trash</code></p>
-      </div>
-      <button id="emptyTrashBtn" class="btn btn-danger" type="button">
-        <svg class="icon"><use href="#i-trash"></use></svg>
-        Очистить корзину
-      </button>
-    </div>
-    <div class="versions-list" id="trashList"></div>
-    <div id="trashLog" class="log" style="margin-top:12px;"></div>
-  </div>
-
-  <div id="tab-network" class="tab-content" role="tabpanel">
-    <div class="panel">
-      <div class="panel-head">
-        <div>
-          <h2 class="section-title">DNS и DoH</h2>
-          <p class="section-desc">Смена DNS-серверов для выбранного сетевого подключения</p>
-        </div>
-      </div>
-
-      <div class="switcher-body">
-        <div class="field">
-          <label class="field-label" for="dnsInterface">Сетевое подключение</label>
-          <div class="inline-field actions-wrap">
-            <div class="select-wrap">
-              <select id="dnsInterface" aria-label="Сетевое подключение"></select>
-              <svg class="icon select-chevron"><use href="#i-chevron-down"></use></svg>
-            </div>
-            <button id="dnsRefreshBtn" class="btn btn-secondary" type="button" title="Обновить список подключений">
-              <span class="spinner btn-spinner" id="dnsRefreshSpinner" hidden></span>
-              <svg class="icon"><use href="#i-refresh"></use></svg>
-              Обновить
-            </button>
-          </div>
-          <p class="hint" id="dnsCurrent">Текущие DNS: —</p>
-        </div>
-
-        <div class="field">
-          <label class="field-label" for="dnsPreset">DNS-сервер</label>
-          <div class="select-wrap">
-            <select id="dnsPreset" aria-label="DNS-сервер">
-              <option value="cloudflare">Cloudflare (1.1.1.1)</option>
-              <option value="google">Google (8.8.8.8)</option>
-              <option value="quad9">Quad9 (9.9.9.9)</option>
-              <option value="adguard">AdGuard (94.140.14.14)</option>
-              <option value="custom">Свой DNS…</option>
-            </select>
-            <svg class="icon select-chevron"><use href="#i-chevron-down"></use></svg>
-          </div>
-        </div>
-
-        <div class="field" id="dnsCustomFields" hidden>
-          <label class="field-label" for="dnsCustom1">Свои DNS-серверы</label>
-          <div class="inline-field actions-wrap">
-            <input class="input" type="text" id="dnsCustom1" placeholder="Основной, например 1.1.1.1" autocomplete="off" inputmode="decimal">
-            <input class="input" type="text" id="dnsCustom2" placeholder="Дополнительный (необязательно)" autocomplete="off" inputmode="decimal">
-          </div>
-          <p class="hint">Можно указать IPv4 или IPv6. DoH подключается автоматически только для известных серверов (Cloudflare, Google, Quad9, AdGuard).</p>
-        </div>
-
-        <label class="switch">
-          <input type="checkbox" id="dnsDoh">
-          <span class="switch-track"><span class="switch-thumb"></span></span>
-          <span>Использовать DoH (если поддерживается)</span>
-        </label>
-
-        <p class="hint">Для маршрутизации конкретных доменов используйте AdGuard Home или dnsmasq.</p>
-
-        <div class="inline-field actions-wrap">
-          <button id="dnsApplyBtn" class="btn btn-primary" type="button">
-            <span class="spinner btn-spinner" id="dnsSpinner" hidden></span>
-            Применить
-          </button>
-          <button id="dnsResetBtn" class="btn btn-secondary" type="button">
-            <svg class="icon"><use href="#i-rotate"></use></svg>
-            Сбросить на автоматический
-          </button>
-        </div>
-
-        <div class="notice">
-          <svg class="icon"><use href="#i-alert"></use></svg>
-          <span>Изменение DNS требует прав администратора — Windows покажет запрос UAC. Сброс возвращает настройки роутера (DHCP).</span>
-        </div>
-
-        <div class="section-bar" style="margin:0;">
+    </aside>
+    <main class="hub-main">
+      <div id="addonView" class="addon-view" hidden></div>
+      <section id="managerView" class="manager-view" aria-label="Менеджер аддонов">
+        <div class="manager-head">
           <div>
-            <h2 class="section-title">Блокировка QUIC</h2>
-            <p class="section-desc">Правило брандмауэра: UDP 80/443 наружу (помогает, когда сайты грузятся по QUIC в обход Zapret)</p>
+            <h2 class="section-title">Аддоны</h2>
+            <p class="section-desc">Каждый аддон распространяется отдельно: скачайте zip-пакет и установите его здесь.</p>
           </div>
-          <label class="switch">
-            <input type="checkbox" id="quicBlock">
-            <span class="switch-track"><span class="switch-thumb"></span></span>
-            <span id="quicBlockLabel">Выключено</span>
-          </label>
-        </div>
-
-        <div id="networkLog" class="log"></div>
-      </div>
-    </div>
-  </div>
-
-  <div id="tab-hosts" class="tab-content" role="tabpanel">
-    <div class="panel">
-      <div class="panel-head">
-        <div>
-          <h2 class="section-title">Hosts</h2>
-          <p class="section-desc">Записи Zapret Tools в системном файле hosts</p>
-        </div>
-        <button id="hostsReloadBtn" class="btn btn-secondary" type="button" title="Перечитать hosts">
-          <svg class="icon"><use href="#i-refresh"></use></svg>
-          Обновить
-        </button>
-      </div>
-
-      <div class="switcher-body">
-        <div class="field">
-          <label class="field-label" for="hostsEntry">Новая запись</label>
-          <div class="inline-field actions-wrap">
-            <input class="input" type="text" id="hostsEntry" placeholder="1.2.3.4 example.com" autocomplete="off">
-            <button id="hostsAddBtn" class="btn btn-secondary" type="button">
-              <svg class="icon"><use href="#i-plus"></use></svg>
-              Добавить
-            </button>
-          </div>
-          <p class="hint">Формат: IP и один или несколько доменов через пробел. Управляемый блок в файле помечен <code># &gt;&gt;&gt; Zapret Tools</code>.</p>
-        </div>
-
-        <div class="exception-list" id="hostsList"></div>
-
-        <div class="inline-field actions-wrap">
-          <button id="hostsAutoBtn" class="btn btn-secondary" type="button">
-            <span class="spinner btn-spinner" id="hostsAutoSpinner" hidden></span>
+          <button id="installAddonBtn" class="btn btn-primary" type="button">
             <svg class="icon"><use href="#i-download"></use></svg>
-            <span id="hostsAutoLabel">Авто-обновить из Zapret</span>
-          </button>
-          <button id="hostsApplyBtn" class="btn btn-primary" type="button">
-            <span class="spinner btn-spinner" id="hostsSpinner" hidden></span>
-            <svg class="icon"><use href="#i-save"></use></svg>
-            <span id="hostsApplyLabel">Применить</span>
-          </button>
-          <span class="hint" id="hostsPath"></span>
-        </div>
-
-        <div class="notice">
-          <svg class="icon"><use href="#i-alert"></use></svg>
-          <span>Запись в hosts требует прав администратора (UAC). Остальные строки файла не изменяются.</span>
-        </div>
-      </div>
-    </div>
-  </div>
-
-  <div id="tab-tools" class="tab-content" role="tabpanel">
-    <div class="panel">
-      <div class="panel-head">
-        <div>
-          <h2 class="section-title">Инструменты</h2>
-          <p class="section-desc">EXE-файлы в папке активной сборки Zapret</p>
-        </div>
-        <button id="toolsRefreshBtn" class="btn btn-secondary" type="button">
-          <svg class="icon"><use href="#i-refresh"></use></svg>
-          Обновить
-        </button>
-      </div>
-
-      <div class="switcher-body">
-        <div class="notice">
-          <svg class="icon"><use href="#i-alert"></use></svg>
-          <span>Здесь появятся сторонние программы для обхода блокировок (ByeDPI, TG WS Proxy), если вы положите их .exe файлы в папку с Zapret.</span>
-        </div>
-        <div class="exception-list" id="toolsList"></div>
-        <p class="hint">Запуск выполняется с рабочей папкой сборки. «Остановить» завершает процесс, запущенный из этой папки.</p>
-      </div>
-    </div>
-  </div>
-
-  <div id="tab-tests" class="tab-content" role="tabpanel">
-    <div class="panel">
-      <div class="panel-head">
-        <div>
-          <h2 class="section-title">Тесты Zapret</h2>
-          <p class="section-desc">Встроенные тесты обхода из <code>utils\test zapret.ps1</code> активной сборки</p>
-        </div>
-        <button id="runZapretTestsBtn" class="btn btn-secondary" type="button">
-          <span class="spinner btn-spinner" id="zapretTestsSpinner" hidden></span>
-          <svg class="icon"><use href="#i-play"></use></svg>
-          <span id="zapretTestsLabel">Запустить тесты Zapret</span>
-        </button>
-      </div>
-
-      <div class="switcher-body">
-        <p class="hint" style="margin:0;">Тесты занимают до 30 минут: winws останавливается и запускается заново, IPSet на время тестов переключается в режим any. Установленная служба zapret на время тестов снимается и затем возвращается на ту же стратегию.</p>
-        <div class="notice">
-          <svg class="icon"><use href="#i-alert"></use></svg>
-          <span>Результат тестов выводится в консоль внизу окна. Если появится запрос Windows — подтвердите права администратора.</span>
-        </div>
-      </div>
-    </div>
-  </div>
-
-  <div id="tab-diagnostics" class="tab-content" role="tabpanel">
-    <div class="panel">
-      <div class="panel-head">
-        <div>
-          <h2 class="section-title">Диагностика</h2>
-          <p class="section-desc">Последние события свитчера: исправления, ошибки буфера, сбои перехвата клавиатуры</p>
-        </div>
-        <div class="inline-field actions-wrap">
-          <button id="diagRefreshBtn" class="btn btn-secondary" type="button">
-            <span class="spinner btn-spinner" id="diagSpinner" hidden></span>
-            <svg class="icon"><use href="#i-refresh"></use></svg>
-            Обновить
-          </button>
-          <button id="diagOpenBtn" class="btn btn-secondary" type="button" title="Открыть папку с логом">
-            <svg class="icon"><use href="#i-folder-open"></use></svg>
-            Открыть лог
-          </button>
-          <button id="diagCopyBtn" class="btn btn-secondary" type="button" title="Скопировать весь текст в буфер обмена">
-            <svg class="icon"><use href="#i-list"></use></svg>
-            Копировать
+            Установить аддон
           </button>
         </div>
-      </div>
-
-      <div class="switcher-body">
-        <pre id="diagLog" class="log diag-log">Загрузка…</pre>
-        <p class="hint">Файл: <code>%TEMP%\zapret-tools-switcher.log</code>. При 2 МБ лог уезжает в <code>.log.1</code>, старая копия заменяется.</p>
-      </div>
-    </div>
-  </div>
-  </div>
-
-  <div id="workspace-switcher" class="workspace" role="tabpanel">
-  <div id="tab-switcher" class="tab-content active" role="tabpanel">
-    <div class="panel">
-      <div class="panel-head">
-        <div>
-          <h2 class="section-title">Свитчер раскладки</h2>
-          <p class="section-desc">Автоматическое исправление слов, набранных не в той раскладке</p>
-        </div>
-        <div class="switcher-head-actions">
-          <span class="vbadge muted" id="switcherStatusBadge">Выключен</span>
-          <label class="switch">
-            <input type="checkbox" id="switcherEnabled">
-            <span class="switch-track"><span class="switch-thumb"></span></span>
-            <span id="switcherEnabledLabel">Выключен</span>
-          </label>
-        </div>
-      </div>
-
-      <div class="switcher-body">
-        <p class="hint" style="margin:0;">
-          Свитчер работает автоматически: исправляет слова по словарю сразу после пробела, а <b>Double Shift</b> переводит последнее слово или выделенный текст в любом случае.
-          Системное сочетание Windows (Alt + Shift или Win + Space) свитчер не перехватывает.
-        </p>
-
-        <div class="field">
-          <label class="field-label" for="switcherException">Исключения</label>
-          <div class="inline-field actions-wrap">
-            <input class="input" type="text" id="switcherException" placeholder="Имя процесса, например cs2.exe">
-            <button class="btn btn-secondary" type="button" id="switcherAddException">
-              <svg class="icon"><use href="#i-plus"></use></svg>
-              Добавить
-            </button>
-            <button class="btn btn-secondary" type="button" id="switcherPickProcess" aria-expanded="false">
-              <svg class="icon"><use href="#i-list"></use></svg>
-              Выбрать из списка
-            </button>
+        <div id="addonList" class="addon-list"></div>
+        <div class="panel hub-settings">
+          <h3 class="section-title">Хаб</h3>
+          <div class="status-row updates-row">
+            <label class="switch" title="Проверять новые версии Zapret Tools при запуске">
+              <input type="checkbox" id="toggleAppUpdates">
+              <span class="switch-track"><span class="switch-thumb"></span></span>
+              <span>Авто-проверка Zapret Tools</span>
+            </label>
           </div>
-          <div class="process-picker" id="switcherProcessPicker" hidden>
-            <div class="process-picker-search">
-              <svg class="icon"><use href="#i-search"></use></svg>
-              <input class="input" type="text" id="switcherProcessFilter" placeholder="Поиск процесса..." autocomplete="off">
-            </div>
-            <div class="process-list" id="switcherProcessList"></div>
-          </div>
-          <div class="exception-list list-compact" id="switcherExceptions"></div>
-          <p class="hint">Double Shift конвертирует последнее слово или выделенный текст. В приложениях из списка свитчер не работает.</p>
+          <p class="hint" id="addonsDirHint" style="margin-top:4px;"></p>
         </div>
-
-        <div class="field">
-          <label class="field-label" for="switcherWordException">Слова-исключения</label>
-          <div class="inline-field actions-wrap">
-            <input class="input" type="text" id="switcherWordException" placeholder="Слово, которое не нужно исправлять">
-            <button class="btn btn-secondary" type="button" id="switcherAddWordException">
-              <svg class="icon"><use href="#i-plus"></use></svg>
-              Добавить
-            </button>
-          </div>
-          <div class="exception-list list-compact" id="switcherWordExceptions"></div>
-          <p class="hint">Эти слова свитчер не исправляет. Если автозамена ошиблась, нажмите Backspace дважды сразу после неё — появится предложение добавить слово сюда.</p>
-        </div>
-
-        <div class="field">
-          <span class="field-label">Пользовательский словарь</span>
-          <p class="hint">Слова, которых нет в базовых словарях. После Double Shift программа предложит добавить переведённую пару; добавленные слова участвуют в автозамене.</p>
-          <div class="custom-dict-grid">
-            <div class="custom-dict-column">
-              <span class="custom-dict-title">Русские слова</span>
-              <div class="inline-field actions-wrap">
-                <input class="input" type="text" id="customDictRuInput" placeholder="Русское слово" autocomplete="off">
-                <button class="btn btn-secondary" type="button" id="customDictRuAdd">
-                  <svg class="icon"><use href="#i-plus"></use></svg>
-                  Добавить
-                </button>
-              </div>
-            </div>
-            <div class="custom-dict-column">
-              <span class="custom-dict-title">Английские слова</span>
-              <div class="inline-field actions-wrap">
-                <input class="input" type="text" id="customDictEnInput" placeholder="English word" autocomplete="off">
-                <button class="btn btn-secondary" type="button" id="customDictEnAdd">
-                  <svg class="icon"><use href="#i-plus"></use></svg>
-                  Добавить
-                </button>
-              </div>
-            </div>
-          </div>
-          <div class="exception-list list-bounded list-compact" id="customDictList"></div>
-        </div>
-
-        <div class="field" id="customSuggestionsField" hidden>
-          <div class="field-head">
-            <span class="field-label">Предложения словаря</span>
-            <span class="hint" id="customSuggestionsCount"></span>
-            <button class="btn btn-ghost btn-sm" type="button" id="customSuggestionsAddAll">Добавить все</button>
-          </div>
-          <div class="exception-list list-bounded list-compact" id="customSuggestionsList"></div>
-          <p class="hint">Слова переведены, но их нет в словарях. «Добавить» сохранит перевод, «Скрыть» — больше не предлагать.</p>
-        </div>
-
-        <div class="field" id="customDeclinedField" hidden>
-          <div class="field-head">
-            <span class="field-label">Отклонённые предложения</span>
-            <span class="hint" id="declinedWordsHint"></span>
-            <button class="btn btn-ghost btn-sm" type="button" id="clearDeclinedWordsBtn" title="Убрать все отказы">Очистить</button>
-          </div>
-          <div class="exception-list list-bounded list-compact" id="declinedList"></div>
-          <p class="hint">Нажмите «Вернуть», чтобы снять отказ и снова получать это предложение.</p>
-        </div>
-
-        <div class="notice">
-          <svg class="icon"><use href="#i-alert"></use></svg>
-          <span id="switcherNotice">Свитчер выключен. Включите его, чтобы слова, набранные не в той раскладке, исправлялись автоматически.</span>
-        </div>
-      </div>
-    </div>
-  </div>
+      </section>
+    </main>
   </div>
 </div>
 
@@ -1192,37 +560,7 @@
   </div>
 </div>
 
-<div id="blockcheckModal" class="modal" role="dialog" aria-modal="true" aria-labelledby="blockcheckTitle">
-  <div class="modal-content">
-    <h3 class="modal-title" id="blockcheckTitle">Авто-подбор стратегии (Blockcheck)</h3>
-
-    <div id="blockcheckForm">
-      <p class="modal-text">Укажите домены для проверки. Если в сборке есть <code>blockcheck.cmd</code>, будет запущен он. Иначе программа по очереди запустит .bat-стратегии из корня сборки и проверит доступность доменов. Если стратегий нет, скачайте папку <code>blockcheck</code> с GitHub bol-van и положите её в папку с Zapret.</p>
-      <div class="field">
-        <label class="field-label" for="blockcheckDomains">Домены (через запятую)</label>
-        <input class="input" type="text" id="blockcheckDomains" value="youtube.com, discord.com" autocomplete="off">
-      </div>
-      <div class="modal-actions" style="margin-top:16px;">
-        <button id="blockcheckCancel" class="btn btn-secondary" type="button">Отмена</button>
-        <button id="blockcheckStart" class="btn btn-primary" type="button">
-          <svg class="icon"><use href="#i-stethoscope"></use></svg>
-          Запустить
-        </button>
-      </div>
-    </div>
-
-    <div id="blockcheckProgress" hidden>
-      <div class="inline-field" style="align-items:center;">
-        <span class="spinner"></span>
-        <span class="modal-text" style="margin:0;">Проверка выполняется, это может занять несколько минут. Если появится запрос Windows — подтвердите права администратора.</span>
-      </div>
-      <div class="modal-actions" style="margin-top:16px;">
-        <button id="blockcheckClose" class="btn btn-secondary" type="button">Свернуть в консоль</button>
-      </div>
-    </div>
-  </div>
-</div>
-
-<script src="app.js"></script>
+<script src="hub-api.js"></script>
+<script src="hub.js"></script>
 </body>
 </html>

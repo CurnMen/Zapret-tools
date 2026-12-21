@@ -24,7 +24,7 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: src-tauri
+          workspaces: .
 
       - name: Install dependencies
         run: npm install
@@ -78,10 +78,19 @@ jobs:
           releaseDraft: false
           prerelease: false
           includeUpdaterJson: true
-      # tauri-action заливает инсталлятор и latest.json, портативный exe — отдельно.
-      - name: Upload portable exe
+      # Аддоны распространяются отдельными zip-пакетами.
+      - name: Build and package addons
+        run: |
+          cargo build --release -p zapret-addon -p switcher-addon
+          python scripts/package-addons.py --no-build
+
+      # tauri-action заливает инсталлятор и latest.json, портативный exe и аддоны — отдельно.
+      - name: Upload portable exe and addon packages
         shell: pwsh
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release upload "${{ github.ref_name }}" "src-tauri/target/release/zapret-tools.exe" --clobber
+          gh release upload "${{ github.ref_name }}" "target/release/zapret-tools.exe" --clobber
+          Get-ChildItem dist/addons/*-addon-*.zip | ForEach-Object {
+            gh release upload "${{ github.ref_name }}" $_.FullName --clobber
+          }

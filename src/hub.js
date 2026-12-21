@@ -1,0 +1,471 @@
+// Хаб: список аддонов, установка пакетов, загрузка интерфейса аддона.
+(function () {
+  'use strict';
+  const Hub = window.ZapretHub;
+  const { $id, escapeHtml, showToast, showConfirm, tauriInvoke, open } = Hub;
+  const { enable, disable, isEnabled } = window.__TAURI__.autostart;
+
+  // На Windows файлы аддонов отдаёт пользовательский протокол Tauri.
+  const ADDON_ORIGIN = 'http://addon.localhost/';
+  const FLASH_KEY = 'zapretHub.flash';
+
+  let addons = [];
+  let hubConfig = { auto_check_updates: true };
+  let activeView = 'manager';
+  const loaded = new Map();
+
+  // --- Геометрия окна ---
+  const GEOMETRY_KEY = 'zapretTools.windowGeometry';
+  const win = window.__TAURI__?.window;
+  const appWindow = win?.appWindow ?? win?.getCurrentWindow?.() ?? null;
+
+  async function restoreWindowGeometry() {
+    if (!appWindow) return;
+    let saved = null;
+    try { saved = JSON.parse(localStorage.getItem(GEOMETRY_KEY) || 'null'); } catch { saved = null; }
+    if (!saved || !Number.isFinite(saved.width) || !Number.isFinite(saved.height)) return;
+
+    const width = Math.round(saved.width);
+    const height = Math.round(saved.height);
+    if (width < 800 || height < 600 || width > 6000 || height > 4000) return;
+
+    try {
+      if (win.PhysicalSize) await appWindow.setSize(new win.PhysicalSize(width, height));
+    } catch { /* размер не применился — остаёмся на дефолтном */ }
+
+    if (!Number.isFinite(saved.x) || !Number.isFinite(saved.y)) return;
+    const x = Math.round(saved.x);
+    const y = Math.round(saved.y);
+    if (Math.abs(x) > 20000 || Math.abs(y) > 20000) return;
+
+    let onScreen = true;
+    try {
+      if (typeof win.availableMonitors === 'function') {
+        const monitors = await win.availableMonitors();
+        if (Array.isArray(monitors) && monitors.length > 0) {
+          onScreen = monitors.some(m => {
+            const p = m.position || { x: 0, y: 0 };
+            const s = m.size || { width: 0, height: 0 };
+            return x < p.x + s.width && x + width > p.x && y < p.y + s.height && y + height > p.y;
+          });
+        }
+      }
+    } catch { /* нет доступа к мониторам — доверяем сохранённым координатам */ }
+
+    if (!onScreen) return;
+    try {
+      if (win.PhysicalPosition) await appWindow.setPosition(new win.PhysicalPosition(x, y));
+    } catch { /* позиция не применилась */ }
+  }
+
+  let geometrySaveTimer = null;
+  function scheduleGeometrySave() {
+    if (!appWindow) return;
+    clearTimeout(geometrySaveTimer);
+    geometrySaveTimer = setTimeout(async () => {
+      try {
+        // setSize задаёт размер клиентской области, поэтому сохраняем innerSize,
+        // а не outerSize: иначе окно после перезапуска «растёт» на рамку.
+        const size = await appWindow.innerSize();
+        const position = await appWindow.outerPosition();
+        localStorage.setItem(GEOMETRY_KEY, JSON.stringify({
+          width: size.width,
+          height: size.height,
+          x: position.x,
+          y: position.y
+        }));
+      } catch { /* окно ещё не готово */ }
+    }, 400);
+  }
+
+  async function watchWindowGeometry() {
+    if (!appWindow) return;
+    try { await appWindow.onResized(scheduleGeometrySave); } catch { /* слушатель недоступен */ }
+    try { await appWindow.onMoved(scheduleGeometrySave); } catch { /* слушатель недоступен */ }
+  }
+
+  function setAutostartUI(on) {
+    $id('btnAutostartLabel').textContent = on ? 'Автозапуск: вкл' : 'Автозапуск: выкл';
+    $id('btnAutostart').classList.toggle('is-on', on);
+    $id('btnAutostart').setAttribute('aria-pressed', String(on));
+  }
+
+  // --- Обновления хаба ---
+  let appUpdateInFlight = false;
+  let appUpdateTimer = null;
+  const APP_UPDATE_INTERVAL_MS = 6 * 60 * 60 * 1000;
+
+  // Не даёт сетевому запросу подвесить интерфейс: плагин updater не всегда
+  // возвращает управление, если GitHub не отвечает.
+  function withTimeout(promise, ms, message) {
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error(message)), ms);
+      promise.then(
+        value => { clearTimeout(timer); resolve(value); },
+        error => { clearTimeout(timer); reject(error); }
+      );
+    });
+  }
+
+  async function runAppUpdateCheck({ silent = false } = {}) {
+    if (appUpdateInFlight) return;
+    appUpdateInFlight = true;
+    try {
+      const update = await withTimeout(tauriInvoke('plugin:updater|check'), 5000, 'Сервер не отвечает');
+      if (update && update.version) {
+        showToast(`Доступна новая версия Zapret Tools ${update.version}.`, 'info', {
+          timeout: 60000,
+          actionLabel: 'Установить',
+          onAction: () => installAppUpdate(update.version),
+        });
+      } else if (!silent) {
+        showToast('У вас последняя версия программы.', 'success');
+      }
+    } catch (err) {
+      if (silent) return;
+      const text = String(err && err.message ? err.message : err);
+      if (text.includes('Сервер не отвечает')) {
+        showToast('Сервер не отвечает', 'error');
+        return;
+      }
+      const isPrivate = /could not fetch a valid release json|releasenotfound|\b(403|404)\b|forbidden|not found|private|unauthorized|authentication/i.test(text);
+      showToast(
+        isPrivate
+          ? 'Не удалось проверить обновления: репозиторий приватный'
+          : 'Не удалось проверить обновления: ' + text,
+        'error'
+      );
+    } finally {
+      appUpdateInFlight = false;
+    }
+  }
+
+  function scheduleAppUpdateCheck(delay = 2000) {
+    clearTimeout(appUpdateTimer);
+    appUpdateTimer = null;
+    if (!hubConfig.auto_check_updates) return;
+    appUpdateTimer = setTimeout(async () => {
+      appUpdateTimer = null;
+      await runAppUpdateCheck({ silent: true });
+      if (hubConfig.auto_check_updates) scheduleAppUpdateCheck(APP_UPDATE_INTERVAL_MS);
+    }, delay);
+  }
+
+  async function installAppUpdate(version) {
+    showToast(`Устанавливаю Zapret Tools ${version}. Приложение перезапустится.`, 'info', { timeout: 60000 });
+    try {
+      await tauriInvoke('install_app_update');
+    } catch (err) {
+      showToast('Не удалось установить обновление: ' + String(err && err.message ? err.message : err), 'error', { timeout: 12000 });
+    }
+  }
+
+  // --- Список аддонов ---
+  function iconHtml(addon) {
+    if (addon.icon) {
+      return '<img class="addon-nav-icon" src="' + escapeHtml(ADDON_ORIGIN + addon.id + '/' + addon.icon) + '" alt="">';
+    }
+    return '<svg class="icon"><use href="#i-layers"></use></svg>';
+  }
+
+  function addonById(id) {
+    return addons.find((item) => item.id === id) || null;
+  }
+
+  function renderNav() {
+    const nav = $id('addonNav');
+    const enabled = addons.filter((item) => item.enabled);
+    if (!enabled.length) {
+      nav.innerHTML = '<div class="addon-nav-empty">Установленных аддонов нет</div>';
+    } else {
+      nav.innerHTML = enabled.map((addon) => `
+        <button class="addon-nav-item ${activeView === addon.id ? 'active' : ''}" type="button" data-view="${escapeHtml(addon.id)}" title="${escapeHtml(addon.description || addon.name)}">
+          ${iconHtml(addon)}
+          <span class="addon-nav-name">${escapeHtml(addon.name)}</span>
+        </button>`).join('');
+    }
+    $id('openManagerBtn').classList.toggle('active', activeView === 'manager');
+  }
+
+  function renderManager() {
+    const list = $id('addonList');
+    if (!addons.length) {
+      list.innerHTML = '<div class="empty-state">Аддоны пока не установлены. Нажмите «Установить аддон» и выберите zip-пакет, например <code>zapret-addon.zip</code> или <code>switcher-addon.zip</code>.</div>';
+      return;
+    }
+    list.innerHTML = addons.map((addon) => {
+      const statusText = !addon.enabled ? 'Отключён' : (addon.running ? 'Запущен' : 'Остановлен');
+      const dotClass = addon.enabled && addon.running ? 'on' : '';
+      return `
+        <div class="addon-card">
+          <div class="addon-card-icon">${iconHtml(addon)}</div>
+          <div class="addon-card-body">
+            <div class="addon-card-title">
+              <span>${escapeHtml(addon.name)}</span>
+              <span class="addon-card-version">v${escapeHtml(addon.version)}</span>
+              <span class="addon-status"><span class="status-dot ${dotClass}"></span>${statusText}</span>
+            </div>
+            ${addon.description ? `<p class="addon-card-desc">${escapeHtml(addon.description)}</p>` : ''}
+            <div class="addon-card-actions">
+              <label class="switch" title="Включить или отключить аддон">
+                <input type="checkbox" data-addon-toggle="${escapeHtml(addon.id)}" ${addon.enabled ? 'checked' : ''}>
+                <span class="switch-track"><span class="switch-thumb"></span></span>
+                <span>Включён</span>
+              </label>
+              <button class="btn btn-secondary btn-sm" type="button" data-addon-restart="${escapeHtml(addon.id)}" ${addon.enabled ? '' : 'disabled'}>
+                <svg class="icon"><use href="#i-rotate"></use></svg>
+                Перезапустить
+              </button>
+              <button class="btn btn-danger btn-sm" type="button" data-addon-remove="${escapeHtml(addon.id)}">
+                <svg class="icon"><use href="#i-trash"></use></svg>
+                Удалить
+              </button>
+            </div>
+          </div>
+        </div>`;
+    }).join('');
+  }
+
+  async function refreshAddons() {
+    try {
+      addons = await tauriInvoke('list_addons');
+    } catch (err) {
+      addons = [];
+      showToast('Не удалось получить список аддонов: ' + err, 'error');
+    }
+    renderNav();
+    renderManager();
+  }
+
+  function showManager() {
+    activeView = 'manager';
+    $id('managerView').hidden = false;
+    $id('addonView').hidden = true;
+    for (const entry of loaded.values()) {
+      if (entry.root) entry.root.classList.remove('active');
+    }
+    renderNav();
+    renderManager();
+  }
+
+  async function loadAddon(addon) {
+    const entry = { id: addon.id, root: null };
+    loaded.set(addon.id, entry);
+    try {
+      const base = ADDON_ORIGIN + addon.id + '/';
+      const response = await fetch(base + addon.ui);
+      if (!response.ok) throw new Error('интерфейс не найден (код ' + response.status + ')');
+      const markup = await response.text();
+      const holder = document.createElement('div');
+      holder.innerHTML = markup.trim();
+      const root = holder.firstElementChild;
+      if (!root) throw new Error('пустой интерфейс аддона');
+      root.classList.add('workspace');
+      entry.root = root;
+      $id('addonView').appendChild(root);
+      if (addon.style) {
+        const link = document.createElement('link');
+        link.rel = 'stylesheet';
+        link.href = base + addon.style;
+        link.dataset.addonStyle = addon.id;
+        document.head.appendChild(link);
+      }
+      await new Promise((resolve, reject) => {
+        const script = document.createElement('script');
+        script.src = base + addon.script;
+        script.dataset.addonScript = addon.id;
+        script.onload = () => resolve();
+        script.onerror = () => reject(new Error('скрипт аддона не загрузился'));
+        document.head.appendChild(script);
+      });
+    } catch (err) {
+      loaded.delete(addon.id);
+      throw err;
+    }
+  }
+
+  let openQueue = Promise.resolve();
+
+  function openAddon(id) {
+    openQueue = openQueue.then(() => doOpenAddon(id)).catch((err) => {
+      showToast('Ошибка при открытии аддона: ' + err, 'error');
+    });
+    return openQueue;
+  }
+
+  async function doOpenAddon(id) {
+    const addon = addonById(id);
+    if (!addon || !addon.enabled) {
+      showManager();
+      return;
+    }
+    activeView = id;
+    $id('managerView').hidden = true;
+    $id('addonView').hidden = false;
+    renderNav();
+    if (!loaded.has(id)) {
+      try {
+        await loadAddon(addon);
+      } catch (err) {
+        showToast('Не удалось открыть аддон «' + addon.name + '»: ' + err, 'error', { timeout: 10000 });
+        showManager();
+        return;
+      }
+    }
+    const entry = loaded.get(id);
+    if (!entry || !entry.root) return;
+    for (const [otherId, other] of loaded) {
+      if (other.root) other.root.classList.toggle('active', otherId === id);
+    }
+  }
+
+  // --- Действия в менеджере аддонов ---
+  function reloadWithFlash(message) {
+    try { sessionStorage.setItem(FLASH_KEY, message); } catch { /* не критично */ }
+    location.reload();
+  }
+
+  async function installAddonFromDialog() {
+    let selected;
+    try {
+      selected = await open({
+        multiple: false,
+        directory: false,
+        filters: [{ name: 'Пакет аддона', extensions: ['zip'] }],
+        title: 'Выберите zip-пакет аддона',
+      });
+    } catch (err) {
+      showToast('Не удалось открыть выбор файла: ' + err, 'error');
+      return;
+    }
+    const path = Array.isArray(selected) ? selected[0] : selected;
+    if (!path) return;
+
+    const button = $id('installAddonBtn');
+    button.disabled = true;
+    showToast('Устанавливаю аддон…', 'info');
+    try {
+      const info = await tauriInvoke('install_addon', { path });
+      showToast('Аддон «' + info.name + '» установлен.', 'success');
+      await refreshAddons();
+      await openAddon(info.id);
+    } catch (err) {
+      showToast('Не удалось установить аддон: ' + err, 'error', { timeout: 12000 });
+    } finally {
+      button.disabled = false;
+    }
+  }
+
+  async function setAddonEnabled(id, enabled) {
+    const addon = addonById(id);
+    if (!addon) return;
+    try {
+      await tauriInvoke('set_addon_enabled', { id, enabled });
+      if (loaded.has(id)) {
+        reloadWithFlash(!enabled ? 'Аддон «' + addon.name + '» отключён.' : '');
+        return;
+      }
+      showToast(
+        !enabled ? 'Аддон «' + addon.name + '» отключён.' : 'Аддон «' + addon.name + '» включён.',
+        !enabled ? 'info' : 'success'
+      );
+      await refreshAddons();
+    } catch (err) {
+      showToast('Не удалось изменить состояние аддона: ' + err, 'error');
+      await refreshAddons();
+    }
+  }
+
+  async function restartAddon(id) {
+    try {
+      const info = await tauriInvoke('restart_addon', { id });
+      showToast('Аддон «' + info.name + '» перезапущен.', 'success');
+      await refreshAddons();
+    } catch (err) {
+      showToast('Не удалось перезапустить аддон: ' + err, 'error');
+    }
+  }
+
+  async function removeAddon(id) {
+    const addon = addonById(id);
+    if (!addon) return;
+    if (!(await showConfirm('Удалить аддон «' + addon.name + '»? Настройки аддона сохранятся, пакет можно установить снова.'))) return;
+    try {
+      await tauriInvoke('uninstall_addon', { id });
+      if (loaded.has(id)) {
+        reloadWithFlash('Аддон «' + addon.name + '» удалён.');
+        return;
+      }
+      showToast('Аддон «' + addon.name + '» удалён.', 'success');
+      await refreshAddons();
+    } catch (err) {
+      showToast('Не удалось удалить аддон: ' + err, 'error');
+    }
+  }
+
+  // --- Запуск хаба ---
+  (async function init() {
+    restoreWindowGeometry().then(watchWindowGeometry);
+
+    try { setAutostartUI(await isEnabled()); } catch { /* автозапуск недоступен */ }
+    $id('btnAutostart').onclick = async () => {
+      try {
+        const autoStart = await isEnabled();
+        if (autoStart) { await disable(); setAutostartUI(false); }
+        else { await enable(); setAutostartUI(true); }
+      } catch (err) {
+        showToast('Не удалось изменить автозапуск: ' + err, 'error');
+      }
+    };
+
+    try { hubConfig = await tauriInvoke('get_hub_config'); } catch { /* значения по умолчанию */ }
+    $id('toggleAppUpdates').checked = hubConfig.auto_check_updates !== false;
+    $id('toggleAppUpdates').onchange = async (e) => {
+      hubConfig.auto_check_updates = e.target.checked;
+      try {
+        await tauriInvoke('set_auto_check_updates', { enabled: e.target.checked });
+      } catch (err) {
+        showToast('Не удалось сохранить настройку: ' + err, 'error');
+      }
+      scheduleAppUpdateCheck();
+      showToast(
+        hubConfig.auto_check_updates
+          ? 'Автопроверка обновлений Zapret Tools включена.'
+          : 'Автопроверка обновлений Zapret Tools выключена.',
+        hubConfig.auto_check_updates ? 'success' : 'info'
+      );
+    };
+
+    tauriInvoke('get_addons_dir').then((dir) => {
+      $id('addonsDirHint').textContent = 'Папка аддонов: ' + dir;
+    }).catch(() => { /* подсказка не критична */ });
+
+    $id('addonNav').addEventListener('click', (event) => {
+      const button = event.target.closest('[data-view]');
+      if (button) openAddon(button.dataset.view);
+    });
+    $id('openManagerBtn').onclick = showManager;
+    $id('installAddonBtn').onclick = installAddonFromDialog;
+    $id('addonList').addEventListener('click', (event) => {
+      const restart = event.target.closest('[data-addon-restart]');
+      if (restart) { restartAddon(restart.dataset.addonRestart); return; }
+      const remove = event.target.closest('[data-addon-remove]');
+      if (remove) removeAddon(remove.dataset.addonRemove);
+    });
+    $id('addonList').addEventListener('change', (event) => {
+      const toggle = event.target.closest('[data-addon-toggle]');
+      if (toggle) setAddonEnabled(toggle.dataset.addonToggle, toggle.checked);
+    });
+
+    await refreshAddons();
+    const flash = sessionStorage.getItem(FLASH_KEY);
+    if (flash) {
+      try { sessionStorage.removeItem(FLASH_KEY); } catch { /* не критично */ }
+      if (flash) showToast(flash, 'info');
+    }
+    const first = addons.find((addon) => addon.enabled);
+    if (first) await openAddon(first.id);
+    else showManager();
+    scheduleAppUpdateCheck();
+  })();
+})();

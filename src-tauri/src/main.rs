@@ -1,32 +1,47 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 fn main() {
-    // Привилегированный воркер blockcheck и консольный режим — тот же бинарь,
-    // но без Tauri и без окна. Разбор аргументов идёт до single-instance,
-    // поэтому консольный вызов не поднимает второй экземпляр GUI.
-    let mut args = std::env::args_os().skip(1);
-    let first = args.next();
-
-    if first.as_deref() == Some(std::ffi::OsStr::new("cli")) {
-        let rest: Vec<String> = args.map(|arg| arg.to_string_lossy().to_string()).collect();
-        std::process::exit(zapret_tools_lib::cli::run(&rest));
-    }
-
-    if first.as_deref() == Some(std::ffi::OsStr::new("--blockcheck-worker")) {
-        // Без обоих путей нельзя молча уходить в GUI: UAC-родитель ждёт
-        // процесс и получил бы вечно висящее приложение вместо ошибки.
-        match (args.next(), args.next()) {
-            (Some(job), Some(result)) => {
-                zapret_tools_lib::run_blockcheck_worker(
-                    std::path::PathBuf::from(job),
-                    std::path::PathBuf::from(result),
-                );
-                return;
-            }
-            _ => {
-                eprintln!("--blockcheck-worker требует пути к заданию и результату");
+    // Служебные консольные режимы для установки аддонов без окна:
+    // `zapret-tools.exe addon-install <zip|папка>`, `addon-list`, `addon-uninstall <id>`.
+    let args: Vec<String> = std::env::args().collect();
+    match args.get(1).map(String::as_str) {
+        Some("addon-install") => {
+            let Some(source) = args.get(2) else {
+                eprintln!("addon-install требует путь к zip-файлу или папке аддона");
                 std::process::exit(2);
+            };
+            match zapret_tools_lib::cli_addon_install(source) {
+                Ok(_) => return,
+                Err(err) => {
+                    eprintln!("{err}");
+                    std::process::exit(1);
+                }
             }
         }
+        Some("addon-uninstall") => {
+            let Some(id) = args.get(2) else {
+                eprintln!("addon-uninstall требует id аддона");
+                std::process::exit(2);
+            };
+            match zapret_tools_lib::cli_addon_uninstall(id) {
+                Ok(()) => return,
+                Err(err) => {
+                    eprintln!("{err}");
+                    std::process::exit(1);
+                }
+            }
+        }
+        Some("addon-list") => match zapret_tools_lib::cli_addon_list() {
+            Ok(text) => {
+                println!("{text}");
+                return;
+            }
+            Err(err) => {
+                eprintln!("{err}");
+                std::process::exit(1);
+            }
+        },
+        _ => {}
     }
 
     zapret_tools_lib::run()

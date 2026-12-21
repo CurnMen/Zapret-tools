@@ -12,9 +12,11 @@
 Пуш без них ломает CI на GitHub: шаг Format падает, и тесты даже не запускаются.
 Если `cargo fmt --check` показал расхождение — `cargo fmt`, потом повторить проверки.
 
-Проект: **Zapret Tools** — Windows-приложение для управления сборкой обхода блокировок
-Zapret (Flowseal). Tauri 2 + Rust, фронтенд — HTML/CSS и отдельный `app.js` без фреймворков,
-без сборщика и без npm-зависимостей во фронтенде.
+Проект: **Zapret Tools** — Windows-хаб с аддонами (v2.0.0). Аддоны `zapret` (управление
+сборкой обхода блокировок Zapret от Flowseal) и `switcher` (свитчер раскладки)
+распространяются отдельными zip-пакетами и устанавливаются в хаб. Rust workspace +
+Tauri 2 только у хаба, бэкенды аддонов — отдельные exe на общем shim; фронтенд —
+HTML/CSS/JS без фреймворков, сборщика и npm-зависимостей. Подробности — раздел 2.1.
 
 Репозиторий: https://github.com/CurnMen/Zapret-tools
 
@@ -24,17 +26,19 @@ Zapret (Flowseal). Tauri 2 + Rust, фронтенд — HTML/CSS и отдель
 
 | Задача | Команда | Ожидаемо |
 |---|---|---|
-| Проверка типов | `cd src-tauri && cargo check` | exit 0, без предупреждений |
-| Тесты | `cd src-tauri && cargo test --lib` | `70 passed; 0 failed` |
+| Проверка типов | `cargo check --workspace` | exit 0, без предупреждений |
+| Тесты | `cargo test --workspace --lib` | `87` тестов: 33 свитчер + 48 zapret + 6 хаб |
+| Упаковка аддонов | `python scripts/package-addons.py` | zip-пакеты в `dist/addons/` |
 | Dev-запуск | `npm run tauri dev` | окно + консоль (в debug-сборке `eprintln!` виден в терминале) |
 | Релиз + инсталлятор | `npm run tauri build` | `Finished release` + NSIS (нужен ключ подписи, см. ниже) |
 | Пересборка установленной копии | `npm run redeploy` | сборка с ключом, тихая установка поверх прежней + запуск |
 | Лог свитчера | `%TEMP%\zapret-tools-switcher.log` | пишется всегда, в том числе в релизе; при 2 МБ уезжает в `.log.1` |
 | Консоль для агентов | `zapret-tools.exe cli status` | JSON: версия, конфиг, версии, запущенный winws; `cli help` — все команды |
-| Проверка фронтенда | `node --check src/app.js` | JS синтаксически валиден (сборщика нет) |
+| Проверка фронтенда | `node --check src/hub-api.js src/hub.js addons/*/ui/panel.js` (по одному файлу) | JS синтаксически валиден (сборщика нет) |
 
-Артефакты: `src-tauri/target/release/zapret-tools.exe`,
-`src-tauri/target/release/bundle/nsis/Zapret Tools_1.3.4_x64-setup.exe`.
+Артефакты (корневой `target/` workspace): `target/release/zapret-tools.exe`,
+`target/release/bundle/nsis/Zapret Tools_2.0.0_x64-setup.exe`, пакеты аддонов
+`dist/addons/zapret-addon-1.0.0.zip` и `dist/addons/switcher-addon-1.0.0.zip`.
 
 **Перед релизной сборкой обязательно остановить запущенный `zapret-tools.exe`** — иначе
 линковщик не перезапишет `.exe` («отказано в доступе»). Приложение живёт в трее, поэтому
@@ -51,13 +55,22 @@ Zapret (Flowseal). Tauri 2 + Rust, фронтенд — HTML/CSS и отдель
 только процессы из этого каталога, ставит NSIS тихо (`/S /D=<каталог>`) и запускает.
 Настройки в `%APPDATA%\com.zapret.tools` переустановка не затрагивает.
 
-Минимум перед сдачей задачи и пушем: `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`,
-`cargo check` + `cargo test --lib`. GUI-прогон и ручные
+Минимум перед сдачей задачи и пушем (из корня): `cargo fmt --all -- --check`,
+`cargo clippy --workspace --all-targets -- -D warnings`, `cargo check --workspace` +
+`cargo test --workspace --lib`. GUI-прогон и ручные
 сценарии ввода остаются за человеком (см. раздел 7).
 
 ---
 
 ## 2. Карта кода
+
+> **v2.0.0.** Модули, описанные ниже как `src-tauri/src/*`, теперь живут в аддонах:
+> zapret-часть (`lib.rs`, `versions.rs`, `hosts.rs`, `network.rs`, `blockcheck.rs`,
+> `logs.rs`, `win_cmd.rs`, `cli.rs`) — в `addons/zapret/src/`; свитчер (`switcher.rs`,
+> `clipboard.rs`, `logs.rs`) — в `addons/switcher/src/`. Старый `lib.rs` хаба заменён
+> на `src-tauri/src/lib.rs` (трей, обновления, протокол `addon`) и
+> `src-tauri/src/addons.rs`; фронтенд — `src/hub-api.js` + `src/hub.js`, панели —
+> `addons/*/ui/panel.js`. Общая архитектура — раздел 2.1.
 
 ### `src-tauri/src/lib.rs` (~2630 строк) — конфиг, общие помощники, тесты Zapret, инструменты, `run()`
 
@@ -185,6 +198,68 @@ HTML и CSS в `index.html`, скрипт — отдельный `app.js` (`<scr
 `loadHostsTab`, `loadToolsTab`, `loadTrashTab`, `loadDiagnosticsTab`).
 
 ---
+
+
+## 2.1 Хаб и аддоны (v2.0.0)
+
+**Zapret Tools 2.0.0 — хаб с аддонами.** Сам хаб не содержит утилит: он показывает
+установленные аддоны в сайдбаре и управляет ими (установка, включение, перезапуск,
+удаление). Утилиты распространяются отдельными zip-пакетами: `zapret-addon-<версия>.zip`
+и `switcher-addon-<версия>.zip`. Скачал пакет → «Установить аддон» в менеджере → аддон
+появился в хабе.
+
+### Раскладка workspace
+
+| Путь | Что |
+|---|---|
+| `Cargo.toml` (корень) | workspace: `src-tauri`, `addons/addon-macros`, `addons/addon-shim`, `addons/zapret`, `addons/switcher`; артефакты в корневом `target/` |
+| `src-tauri/` | хаб: Tauri 2, `lib.rs` (трей, окно, обновления, протокол `addon`), `addons.rs` (менеджер аддонов), `main.rs` (режимы `addon-install`, `addon-uninstall`, `addon-list`) |
+| `src/` | фронтенд хаба: `index.html` (CSS и SVG-спрайт), `hub-api.js` (`window.ZapretHub`: хелперы, тосты, консоль, `invoke`/`on` для аддонов), `hub.js` (сайдбар, менеджер, загрузка UI аддонов) |
+| `addons/addon-shim/` | мини-замена Tauri для бэкендов аддонов (алиасится как `tauri`): `AppHandle` (папка данных, события, состояния), `State`, `serve()` — цикл JSON-RPC по stdin/stdout |
+| `addons/addon-macros/` | no-op макрос `#[tauri::command]` |
+| `addons/zapret/` | аддон Zapret: `manifest.json`, `icon.svg`, `ui/index.html` (фрагмент `#workspace-zapret`), `ui/panel.js`, `src/` (бывшие `lib.rs`, `versions.rs`, `hosts.rs`, `network.rs`, `blockcheck.rs`, `logs.rs`, `win_cmd.rs`, `cli.rs`, сгенерированный `dispatch.rs`) |
+| `addons/switcher/` | аддон свитчера: `manifest.json`, `icon.svg`, `ui/index.html` (фрагмент `#workspace-switcher`), `ui/panel.js`, `src/` (`lib.rs`, `switcher.rs`, `clipboard.rs`, `logs.rs`, `dispatch.rs`) |
+| `scripts/gen_dispatcher.py` | генерирует `dispatch.rs` по `#[tauri::command]`-функциям модулей аддона |
+| `scripts/package-addons.py` | собирает release exe аддонов и пакует `dist/addons/<id>-addon-<version>.zip` |
+
+### Манифест и пакет аддона
+
+`manifest.json` в корне пакета: `id`, `name`, `description`, `version`, `icon?`, `ui`,
+`script`, `style?`, `backend` (например `backend/zapret-addon.exe`). Zip распаковывается в
+`%APPDATA%\com.zapret.tools\addons\<id>\`; `config.json` аддона лежит там же и при
+переустановке сохраняется. Ограничения: до 500 файлов и 200 МБ, защита от path traversal,
+`id` — только строчные латинские буквы, цифры, `-`/`_`.
+
+### Как хаб общается с аддонами
+
+* Бэкенд аддона запускается хабом при старте (если аддон включён) с `--data-dir <папка аддона>`.
+  Протокол — строки JSON по stdin/stdout: `{"id","method","params"}` →
+  `{"id","ok","result"|"error"}`, события `{"event","payload"}` хаб отдаёт фронтенду
+  Tauri-событием `addon-event` `{addon,event,payload}`.
+* Фронтенд аддона загружается в окно хаба: файлы отдаёт кастомный протокол Tauri `addon`
+  (`http://addon.localhost/<id>/<файл>`); CSP в `src-tauri/tauri.conf.json` разрешает
+  `http://addon.localhost` в `script-src`, `style-src`, `img-src`, `font-src`, `media-src`,
+  `connect-src`. Общие хелперы — `window.ZapretHub` (`src/hub-api.js`):
+  `invoke(addon, cmd, args)`, `on(addon, event, handler)`, `$id`, `escapeHtml`, `logTo`,
+  `showToast`, `showConfirm`. Команды `plugin:*`, `install_app_update`,
+  `create_start_menu_shortcut` уходят напрямую в Tauri.
+* Конфиг хаба — `%APPDATA%\com.zapret.tools\config.json` (`disabled_addons`,
+  `auto_check_updates`). Старый общий конфиг мигрируется: `root_path`/`active_version` →
+  `addons/zapret/config.json`, `switcher_*` → `addons/switcher/config.json`.
+
+### Аддоны: формат и правила
+
+* `addons/zapret/src/lib.rs` — UTF-8 BOM + CRLF (исторически). `ui/index.html` аддонов —
+  фрагмент (без `<html>`/`<body>`), корневой элемент `#workspace-<id>`; обновлять
+  `ui/panel.js` вместе с ним.
+* Меняешь `#[tauri::command]` в аддоне — перегенерируй диспетчер:
+  `python scripts/gen_dispatcher.py addons/zapret/src addons/zapret/src/dispatch.rs`
+  (или `addons/switcher/src`). Скрипт сам подставляет условные импорты `Config`/`SwitcherState`.
+* Сборка пакетов аддонов: `python scripts/package-addons.py` (или `--no-build`, если release
+  exe уже собран). Результат — `dist/addons/` (в `.gitignore`), в релиз GitHub заливается
+  workflow `release.yml`.
+* Установка из консоли: `zapret-tools.exe addon-install <zip|папка>`, `addon-list`,
+  `addon-uninstall <id>`; каталог данных можно переопределить переменной `APPDATA`.
 
 ## 3. Жёсткие правила проекта
 
@@ -488,3 +563,4 @@ HTML и CSS в `index.html`, скрипт — отдельный `app.js` (`<scr
 | 2026-12-19 | 1.3.4 | Свитчер: добавлено предсказание раскладки по ходу ввода, как в Caramba: если набранное ещё не является началом слова текущего языка, а перевод по клавишам — начало слова другого языка, слово сразу заменяется и раскладка переключается («ghbd» → «прив»). Минимум 3 буквы, только буквы; `Dictionaries` хранит отсортированные списки для быстрой проверки начала слова; тест `predicts_layout_while_typing` (84 → 85) | `src-tauri/src/switcher.rs`, `README.md`, `AGENTS.md` | `cargo fmt --all -- --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test --lib` (85); живой ввод не проверен |
 | 2026-12-20 | 1.3.4 | Свитчер: каждая правка раскладки и возврат прежнего текста засоряли историю буфера (Win+V). Теперь `set_text` помечает запись форматами `ExcludeClipboardContentFromMonitorProcessing`, `CanIncludeInClipboardHistory` и `CanUploadToCloudClipboard` (значение 0), и история/облачный буфер её не сохраняют; тест `history_exclusion_formats_are_registered` (85 → 86) | `src-tauri/src/clipboard.rs`, `README.md`, `AGENTS.md` | `cargo fmt --all -- --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test --lib` (86); живой вид и ввод не проверены |
 | 2026-12-20 | 1.3.4 | Ложное срабатывание Defender (`Trojan:Win32/Bearfoos.B!ml`) на свежую сборку. Добавлен NSIS-хук `src-tauri/windows/hooks.nsh`: перед копированием файлов (кроме тихой установки) спрашивает, добавить ли папку установки в исключения Windows Defender, и через UAC-`powershell` выполняет `Add-MpPreference -ExclusionPath`; в README — раздел «Если антивирус ругается» | `src-tauri/windows/hooks.nsh`, `src-tauri/tauri.conf.json`, `README.md`, `AGENTS.md` | `scripts/redeploy.ps1` (сборка NSIS с хуком, тихая установка, exit 0); проверка хука в интерактивной установке не выполнена |
+| 2026-12-21 | 2.0.0 | Zapret Tools превращён в хаб с аддонами. Хаб (Tauri 2) хранит только менеджер аддонов, UI-оболочку и свои настройки; утилиты `zapret` и `switcher` вынесены в отдельные workspace-крейты `addons/zapret` и `addons/switcher` с собственными exe-бэкендами (JSON-RPC по stdin/stdout через `addons/addon-shim` и no-op `addons/addon-macros`), фрагментами UI (`ui/index.html`, `ui/panel.js`) и манифестами. `src-tauri/src/addons.rs` — установка/удаление/включение/перезапуск, протокол `addon` (`http://addon.localhost/<id>/<файл>`), миграция старого конфига. Фронтенд хаба: `src/hub-api.js` (`window.ZapretHub`), `src/hub.js`, новый `src/index.html`; `src/app.js` удалён, его код в `panel.js` аддонов. `gen_dispatcher.py` генерирует `dispatch.rs`; `package-addons.py` пакует `dist/addons/<id>-addon-<версия>.zip`; redeploy/CI/release обновлены под workspace и пакеты аддонов. Версия 2.0.0, `cargo test --workspace --lib`: 87 тестов (33 свитчер + 48 zapret + 6 хаб) | `Cargo.toml`, `src-tauri/src/*`, `src/*`, `addons/*`, `scripts/*`, `.github/workflows/*`, `README.md`, `AGENTS.md`, `CHANGELOG.md` | `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace --lib` (87), `node --check` для `hub-api.js`, `hub.js`, `panel.js`; `package-addons.py` и установка пакетов в изолированный `APPDATA` — см. итог; живой вид и ввод UI не проверены |

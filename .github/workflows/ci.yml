@@ -23,20 +23,23 @@ jobs:
       - name: Cache cargo
         uses: Swatinem/rust-cache@v2
         with:
-          workspaces: src-tauri
+          workspaces: .
 
       - name: Format
         run: cargo fmt --all -- --check
-        working-directory: src-tauri
 
       - name: Clippy
         run: cargo clippy --all-targets -- -D warnings
-        working-directory: src-tauri
 
       - name: Tests
-        run: cargo test --lib
-        working-directory: src-tauri
+        run: cargo test --workspace --lib
 
-      - name: Release build
-        run: cargo build --release
-        working-directory: src-tauri
+      - name: Release build (hub + addons)
+        run: cargo build --release -p zapret-tools -p zapret-addon -p switcher-addon
+
+      - name: Frontend syntax
+        run: |
+          node --check src/hub-api.js
+          node --check src/hub.js
+          node --check addons/zapret/ui/panel.js
+          node --check addons/switcher/ui/panel.js

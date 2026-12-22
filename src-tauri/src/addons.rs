@@ -884,6 +884,13 @@ fn mime_for(path: &Path) -> &'static str {
         Some("json") => "application/json; charset=utf-8",
         Some("svg") => "image/svg+xml",
         Some("png") => "image/png",
+        Some("jpg") | Some("jpeg") => "image/jpeg",
+        Some("webp") => "image/webp",
+        Some("gif") => "image/gif",
+        Some("bmp") => "image/bmp",
+        Some("woff") => "font/woff",
+        Some("woff2") => "font/woff2",
+        Some("ttf") => "font/ttf",
         Some("ico") => "image/x-icon",
         Some("wasm") => "application/wasm",
         _ => "application/octet-stream",
@@ -1220,6 +1227,10 @@ mod tests {
         assert_eq!(status, 200);
         assert!(mime.starts_with("text/javascript"));
         assert_eq!(body, b"ok");
+        fs::write(dir.join("map.webp"), "img").expect("webp");
+        let (status, mime, _) = serve_addon_asset(&addons, "/zapret/ui/map.webp");
+        assert_eq!(status, 200);
+        assert_eq!(mime, "image/webp");
         for path in [
             "/zapret/../secret.txt",
             "/../secret.txt",

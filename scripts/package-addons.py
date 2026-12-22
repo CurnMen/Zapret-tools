@@ -18,7 +18,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 DIST = ROOT / "dist" / "addons"
 TARGET = ROOT / "target" / "release"
-ADDONS = ["zapret", "switcher"]
+ADDONS = ["zapret", "switcher", "avalon"]
 
 
 def run_build():
@@ -30,6 +30,8 @@ def run_build():
         "zapret-addon",
         "-p",
         "switcher-addon",
+        "-p",
+        "avalon-addon",
     ]
     print("+", " ".join(cmd))
     subprocess.run(cmd, cwd=ROOT, check=True)
@@ -58,6 +60,10 @@ def package(addon: str):
         dst.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(src / value, dst)
     shutil.copy2(exe, stage / manifest["backend"])
+    # Аддон может поставлять ресурсы (карты, картинки, Tesseract) в корень пакета.
+    resources = src / "resources"
+    if resources.is_dir():
+        shutil.copytree(resources, stage, dirs_exist_ok=True)
 
     archive = DIST / f"{addon}-addon-{manifest['version']}.zip"
     if archive.exists():

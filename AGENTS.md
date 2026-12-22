@@ -13,8 +13,9 @@
 Если `cargo fmt --check` показал расхождение — `cargo fmt`, потом повторить проверки.
 
 Проект: **Zapret Tools** — Windows-хаб с аддонами (v2.0.0). Аддоны `zapret` (управление
-сборкой обхода блокировок Zapret от Flowseal) и `switcher` (свитчер раскладки)
-распространяются отдельными zip-пакетами и устанавливаются в хаб. Rust workspace +
+сборкой обхода блокировок Zapret от Flowseal), `switcher` (свитчер раскладки) и
+`avalon` (Avalon Atlas — поиск карт и OCR) распространяются отдельными zip-пакетами
+и устанавливаются в хаб. Rust workspace +
 Tauri 2 только у хаба, бэкенды аддонов — отдельные exe на общем shim; фронтенд —
 HTML/CSS/JS без фреймворков, сборщика и npm-зависимостей. Подробности — раздел 2.1.
 
@@ -27,7 +28,7 @@ HTML/CSS/JS без фреймворков, сборщика и npm-зависи�
 | Задача | Команда | Ожидаемо |
 |---|---|---|
 | Проверка типов | `cargo check --workspace` | exit 0, без предупреждений |
-| Тесты | `cargo test --workspace --lib` | `87` тестов: 33 свитчер + 48 zapret + 6 хаб |
+| Тесты | `cargo test --workspace --lib` | `103` теста: 16 avalon + 33 свитчер + 48 zapret + 6 хаб |
 | Упаковка аддонов | `python scripts/package-addons.py` | zip-пакеты в `dist/addons/` |
 | Dev-запуск | `npm run tauri dev` | окно + консоль (в debug-сборке `eprintln!` виден в терминале) |
 | Релиз + инсталлятор | `npm run tauri build` | `Finished release` + NSIS (нужен ключ подписи, см. ниже) |
@@ -38,7 +39,7 @@ HTML/CSS/JS без фреймворков, сборщика и npm-зависи�
 
 Артефакты (корневой `target/` workspace): `target/release/zapret-tools.exe`,
 `target/release/bundle/nsis/Zapret Tools_2.0.0_x64-setup.exe`, пакеты аддонов
-`dist/addons/zapret-addon-1.0.0.zip` и `dist/addons/switcher-addon-1.0.0.zip`.
+`dist/addons/zapret-addon-1.0.0.zip`, `dist/addons/switcher-addon-1.0.0.zip` и `dist/addons/avalon-addon-1.0.0.zip`.
 
 **Перед релизной сборкой обязательно остановить запущенный `zapret-tools.exe`** — иначе
 линковщик не перезапишет `.exe` («отказано в доступе»). Приложение живёт в трее, поэтому
@@ -203,22 +204,23 @@ HTML и CSS в `index.html`, скрипт — отдельный `app.js` (`<scr
 ## 2.1 Хаб и аддоны (v2.0.0)
 
 **Zapret Tools 2.0.0 — хаб с аддонами.** Сам хаб не содержит утилит: он показывает
-установленные аддоны в сайдбаре и управляет ими (установка, включение, перезапуск,
-удаление). Утилиты распространяются отдельными zip-пакетами: `zapret-addon-<версия>.zip`
-и `switcher-addon-<версия>.zip`. Скачал пакет → «Установить аддон» в менеджере → аддон
+установленные аддоны вкладками сверху и управляет ими (установка, включение, перезапуск,
+удаление). Утилиты распространяются отдельными zip-пакетами: `zapret-addon-<версия>.zip`,
+`switcher-addon-<версия>.zip` и `avalon-addon-<версия>.zip`. Скачал пакет → «Установить аддон» в менеджере → аддон
 появился в хабе.
 
 ### Раскладка workspace
 
 | Путь | Что |
 |---|---|
-| `Cargo.toml` (корень) | workspace: `src-tauri`, `addons/addon-macros`, `addons/addon-shim`, `addons/zapret`, `addons/switcher`; артефакты в корневом `target/` |
+| `Cargo.toml` (корень) | workspace: `src-tauri`, `addons/addon-macros`, `addons/addon-shim`, `addons/zapret`, `addons/switcher`, `addons/avalon`; артефакты в корневом `target/` |
 | `src-tauri/` | хаб: Tauri 2, `lib.rs` (трей, окно, обновления, протокол `addon`), `addons.rs` (менеджер аддонов), `main.rs` (режимы `addon-install`, `addon-uninstall`, `addon-list`) |
 | `src/` | фронтенд хаба: `index.html` (CSS и SVG-спрайт), `hub-api.js` (`window.ZapretHub`: хелперы, тосты, консоль, `invoke`/`on` для аддонов), `hub.js` (сайдбар, менеджер, загрузка UI аддонов) |
 | `addons/addon-shim/` | мини-замена Tauri для бэкендов аддонов (алиасится как `tauri`): `AppHandle` (папка данных, события, состояния), `State`, `serve()` — цикл JSON-RPC по stdin/stdout |
 | `addons/addon-macros/` | no-op макрос `#[tauri::command]` |
 | `addons/zapret/` | аддон Zapret: `manifest.json`, `icon.svg`, `ui/index.html` (фрагмент `#workspace-zapret`), `ui/panel.js`, `src/` (бывшие `lib.rs`, `versions.rs`, `hosts.rs`, `network.rs`, `blockcheck.rs`, `logs.rs`, `win_cmd.rs`, `cli.rs`, сгенерированный `dispatch.rs`) |
 | `addons/switcher/` | аддон свитчера: `manifest.json`, `icon.svg`, `ui/index.html` (фрагмент `#workspace-switcher`), `ui/panel.js`, `src/` (`lib.rs`, `switcher.rs`, `clipboard.rs`, `logs.rs`, `dispatch.rs`) |
+| `addons/avalon/` | аддон Avalon Atlas: `manifest.json`, `icon.svg`, `ui/{index.html,panel.js,style.css}` (фрагмент `#workspace-avalon`), `src/` (`lib.rs`, `main.rs`, `hotkeys.rs`, `overlay.rs`, `ocr.rs`, `models/`, `services/`, `utils/`, `dispatch.rs`), `resources/` (`static/` — карты и картинки, `binaries/` — Tesseract) |
 | `scripts/gen_dispatcher.py` | генерирует `dispatch.rs` по `#[tauri::command]`-функциям модулей аддона |
 | `scripts/package-addons.py` | собирает release exe аддонов и пакует `dist/addons/<id>-addon-<version>.zip` |
 
@@ -254,7 +256,9 @@ HTML и CSS в `index.html`, скрипт — отдельный `app.js` (`<scr
   `ui/panel.js` вместе с ним.
 * Меняешь `#[tauri::command]` в аддоне — перегенерируй диспетчер:
   `python scripts/gen_dispatcher.py addons/zapret/src addons/zapret/src/dispatch.rs`
-  (или `addons/switcher/src`). Скрипт сам подставляет условные импорты `Config`/`SwitcherState`.
+  (или `addons/switcher/src`, `addons/avalon/src`). Скрипт сам подставляет условные импорты `Config`/`SwitcherState`.
+* У аддона может быть папка `resources/` — `package-addons.py` копирует её содержимое в корень
+  пакета (`static/…`, `binaries/…`). Так устроен Avalon Atlas; лимит 500 файлов учитывает ресурсы.
 * Сборка пакетов аддонов: `python scripts/package-addons.py` (или `--no-build`, если release
   exe уже собран). Результат — `dist/addons/` (в `.gitignore`), в релиз GitHub заливается
   workflow `release.yml`.
@@ -564,3 +568,4 @@ HTML и CSS в `index.html`, скрипт — отдельный `app.js` (`<scr
 | 2026-12-20 | 1.3.4 | Свитчер: каждая правка раскладки и возврат прежнего текста засоряли историю буфера (Win+V). Теперь `set_text` помечает запись форматами `ExcludeClipboardContentFromMonitorProcessing`, `CanIncludeInClipboardHistory` и `CanUploadToCloudClipboard` (значение 0), и история/облачный буфер её не сохраняют; тест `history_exclusion_formats_are_registered` (85 → 86) | `src-tauri/src/clipboard.rs`, `README.md`, `AGENTS.md` | `cargo fmt --all -- --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test --lib` (86); живой вид и ввод не проверены |
 | 2026-12-20 | 1.3.4 | Ложное срабатывание Defender (`Trojan:Win32/Bearfoos.B!ml`) на свежую сборку. Добавлен NSIS-хук `src-tauri/windows/hooks.nsh`: перед копированием файлов (кроме тихой установки) спрашивает, добавить ли папку установки в исключения Windows Defender, и через UAC-`powershell` выполняет `Add-MpPreference -ExclusionPath`; в README — раздел «Если антивирус ругается» | `src-tauri/windows/hooks.nsh`, `src-tauri/tauri.conf.json`, `README.md`, `AGENTS.md` | `scripts/redeploy.ps1` (сборка NSIS с хуком, тихая установка, exit 0); проверка хука в интерактивной установке не выполнена |
 | 2026-12-21 | 2.0.0 | Zapret Tools превращён в хаб с аддонами. Хаб (Tauri 2) хранит только менеджер аддонов, UI-оболочку и свои настройки; утилиты `zapret` и `switcher` вынесены в отдельные workspace-крейты `addons/zapret` и `addons/switcher` с собственными exe-бэкендами (JSON-RPC по stdin/stdout через `addons/addon-shim` и no-op `addons/addon-macros`), фрагментами UI (`ui/index.html`, `ui/panel.js`) и манифестами. `src-tauri/src/addons.rs` — установка/удаление/включение/перезапуск, протокол `addon` (`http://addon.localhost/<id>/<файл>`), миграция старого конфига. Фронтенд хаба: `src/hub-api.js` (`window.ZapretHub`), `src/hub.js`, новый `src/index.html`; `src/app.js` удалён, его код в `panel.js` аддонов. `gen_dispatcher.py` генерирует `dispatch.rs`; `package-addons.py` пакует `dist/addons/<id>-addon-<версия>.zip`; redeploy/CI/release обновлены под workspace и пакеты аддонов. Версия 2.0.0, `cargo test --workspace --lib`: 87 тестов (33 свитчер + 48 zapret + 6 хаб) | `Cargo.toml`, `src-tauri/src/*`, `src/*`, `addons/*`, `scripts/*`, `.github/workflows/*`, `README.md`, `AGENTS.md`, `CHANGELOG.md` | `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace --lib` (87), `node --check` для `hub-api.js`, `hub.js`, `panel.js`; `package-addons.py` и установка пакетов в изолированный `APPDATA` — см. итог; живой вид и ввод UI не проверены |
+| 2026-12-22 | 2.0.0 | Добавлен аддон «Avalon Atlas» (`addons/avalon`): поиск карт, OCR мыши и области (Win32 `RegisterHotKey`, нативное окно выбора области на GDI, Tesseract), предпросмотр карты, копирование сведений, настройки горячих клавиш и языка (ru/zh/en). Бэкенд `avalon-addon` работает через addon-shim, 7 команд генерирует `gen_dispatcher.py`; UI — `#workspace-avalon` (`ui/index.html`, `panel.js`, `style.css`), манифест со `style`, 472 ресурса (~89 МБ) из `resources/` попадают в корень zip через `package-addons.py`. `cargo test --workspace --lib`: 103 теста (16 avalon + 33 свитчер + 48 zapret + 6 хаб) | `Cargo.toml`, `Cargo.lock`, `addons/avalon/*`, `scripts/*`, `.github/workflows/ci.yml`, `README.md`, `AGENTS.md`, `CHANGELOG.md` | `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace --lib` (103), `node --check` для JS; `package-addons.py` и установка пакета — см. итог; живой вид и ввод UI не проверен |

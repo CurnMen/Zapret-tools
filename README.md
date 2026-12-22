@@ -27,12 +27,13 @@
 
 ## 🧩 Хаб и аддоны (2.0.0)
 
-Zapret Tools 2.0.0 — это хаб. В нём нет встроенных утилит: установленные аддоны показываются в боковом меню, а кнопка «Аддоны» открывает менеджер.
+Zapret Tools 2.0.0 — это хаб. В нём нет встроенных утилит: установленные аддоны открываются вкладками сверху, а вкладка «Аддоны» открывает менеджер.
 
-* **Установка аддона:** скачайте zip-пакет (например `zapret-addon-1.0.0.zip` или `switcher-addon-1.0.0.zip`) из релиза и выберите его в менеджере кнопкой «Установить аддон». Аддон сразу появится в сайдбаре.
+* **Установка аддона:** скачайте zip-пакет (например `zapret-addon-1.0.0.zip`, `switcher-addon-1.0.0.zip` или `avalon-addon-1.0.0.zip`) из релиза и выберите его в менеджере кнопкой «Установить аддон». Аддон сразу появится вкладкой сверху.
+* **Avalon Atlas (`avalon-addon-1.0.0.zip`, около 90 МБ):** поиск карт Авалона, OCR по горячей клавише (Ctrl+Shift+Q — область вокруг курсора, Ctrl+Shift+W — выделение области мышью), предпросмотр карты, копирование сведений двойным кликом. В пакет входят 400 карт и Tesseract.
 * **Управление:** в менеджере аддон можно включить/отключить, перезапустить или удалить. Настройки аддона при удалении и переустановке сохраняются.
 * **Где хранится:** `%APPDATA%\com.zapret.tools\addons\<id>\` (там же `config.json` аддона и exe-бэкенд). Настройки старой версии из `%APPDATA%\com.zapret.tools\config.json` переносятся автоматически.
-* **Сборка пакетов из исходников:** `python scripts/package-addons.py` — соберёт release exe аддонов и положит `zapret-addon-<версия>.zip` и `switcher-addon-<версия>.zip` в `dist/addons/`. Установка из консоли: `zapret-tools.exe addon-install <zip|папка>`.
+* **Сборка пакетов из исходников:** `python scripts/package-addons.py` — соберёт release exe аддонов и положит `zapret-addon-<версия>.zip`, `switcher-addon-<версия>.zip` и `avalon-addon-<версия>.zip` в `dist/addons/`. Установка из консоли: `zapret-tools.exe addon-install <zip|папка>`.
 
 ## 📸 Скриншоты
 
@@ -55,7 +56,7 @@ Zapret Tools 2.0.0 — это хаб. В нём нет встроенных ут
 * `zapret-tools.exe` — портативный exe (файл, который ещё и запускает свитчер).
 * `Zapret.Tools_<версия>_x64-setup.exe` — NSIS-инсталлятор (та же сборка, ставится в выбранную папку и создаёт ярлык). Локальная сборка даёт файл с пробелом — `Zapret Tools_<версия>_x64-setup.exe`; на GitHub такой пробел заменяется точкой. Настройки при этом хранятся в `%APPDATA%\com.zapret.tools\config.json` и переустановку переживают.
 
-Текущая версия хаба — `2.0.0` в `package.json`; `tauri.conf.json` берёт её оттуда, `src-tauri/Cargo.toml` держит версию крейта, аддоны версионируются своими `manifest.json` (`1.0.0`). `cargo test --workspace --lib` проходит 87 тестов (33 свитчер + 48 zapret + 6 хаб). Изменения после тега `Zapret-Tools-V1.3.3` — поддержка Zapret 2.0.0 (`winws2`), Game Filter и YouTube WS, переустановка службы после обновления и консольный режим `cli` — описаны в `CHANGELOG.md` и входят в 1.3.4. Артефакты 2.0.0: `target/release/zapret-tools.exe`, `target/release/bundle/nsis/Zapret Tools_2.0.0_x64-setup.exe`, пакеты аддонов `dist/addons/zapret-addon-1.0.0.zip` и `dist/addons/switcher-addon-1.0.0.zip`.
+Текущая версия хаба — `2.0.0` в `package.json`; `tauri.conf.json` берёт её оттуда, `src-tauri/Cargo.toml` держит версию крейта, аддоны версионируются своими `manifest.json` (`1.0.0`). `cargo test --workspace --lib` проходит 103 теста (16 Avalon Atlas + 33 свитчер + 48 zapret + 6 хаб). Изменения после тега `Zapret-Tools-V1.3.3` — поддержка Zapret 2.0.0 (`winws2`), Game Filter и YouTube WS, переустановка службы после обновления и консольный режим `cli` — описаны в `CHANGELOG.md` и входят в 1.3.4. Артефакты 2.0.0: `target/release/zapret-tools.exe`, `target/release/bundle/nsis/Zapret Tools_2.0.0_x64-setup.exe`, пакеты аддонов `dist/addons/zapret-addon-1.0.0.zip`, `dist/addons/switcher-addon-1.0.0.zip` и `dist/addons/avalon-addon-1.0.0.zip`.
 
 *Перед тем как загрузить новый релиз, убедись, что тег совпадает с версией в `package.json`. Если в `package.json` версия не та — собери заново.*
 

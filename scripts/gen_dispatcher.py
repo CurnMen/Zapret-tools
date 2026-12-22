@@ -92,9 +92,12 @@ def parse_file(path: Path, module: str):
 def render_arg(arg_name: str, arg_type: str) -> str:
     if "AppHandle" in arg_type:
         return "app.clone()"
-    if "tauri::State<" in arg_type:
-        inner = arg_type.split("tauri::State<", 1)[1]
+    if "State<" in arg_type:
+        inner = arg_type.split("State<", 1)[1]
         inner = inner.rsplit(">", 1)[0]
+        parts = [part.strip() for part in inner.split(",")]
+        if len(parts) > 1 and parts[0].startswith("'"):
+            inner = ", ".join(parts[1:])
         return f"app.state::<{inner}>()"
     return (
         f"serde_json::from_value::<{arg_type}>(param(&params, \"{arg_name}\", \"{camel(arg_name)}\")?)"
@@ -144,15 +147,17 @@ def main():
     commands.sort(key=lambda c: c["name"])
     arms = "\n".join(render_command(c) for c in commands)
     imports = []
-    if "SwitcherState" in arms:
+    if re.search(r"SwitcherState", arms):
         imports += ["use crate::SwitcherState;", "use std::sync::{Arc, Mutex};"]
-    if "Config" in arms:
+    if re.search(r"Config", arms):
         imports.append("use crate::Config;")
     extra = ("\n".join(imports) + "\n\n") if imports else ""
     out = f'''//! Сгенерировано scripts/gen_dispatcher.py. Не править вручную.
 
 use serde_json::Value;
 use tauri::AppHandle;
+#[allow(unused_imports)]
+use super::*;
 
 {extra}fn param(params: &Value, snake: &str, camel: &str) -> Result<Value, String> {{
     let map = params

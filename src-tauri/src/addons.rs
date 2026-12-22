@@ -878,15 +878,9 @@ impl AddonManager {
 pub fn cli_addon_install(source: &str) -> Result<AddonInfo, String> {
     let data_dir = default_data_dir();
     migrate_legacy_config(&data_dir)?;
-    let addons = addons_dir(&data_dir);
-    let manifest = install_addon_package(Path::new(source), &addons)?;
-    let mut config = read_hub_config(&data_dir);
-    config.disabled_addons.retain(|item| item != &manifest.id);
-    write_hub_config(&data_dir, &config)?;
-    let info = scan_addons(&addons, &config.disabled_addons)
-        .into_iter()
-        .find(|addon| addon.id == manifest.id)
-        .ok_or_else(|| "Аддон установлен, но не найден при сканировании".to_string())?;
+    let manager = AddonManager::new(data_dir);
+    let manifest = manager.install(Path::new(source))?;
+    let info = manager.info(&manifest.id)?;
     println!(
         "{}",
         serde_json::to_string_pretty(&info).map_err(|e| e.to_string())?

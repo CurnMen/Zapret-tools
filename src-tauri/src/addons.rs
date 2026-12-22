@@ -568,14 +568,41 @@ impl AddonManager {
         Ok(self.info_for(&manifest))
     }
 
-    /// Запускает все включённые аддоны (вызывается при старте хаба).
-    pub fn start_all_enabled(&self, app: &AppHandle) {
+    /// Запускает включённые бесплатные аддоны (не требуют лицензии).
+    pub fn start_all_free_enabled(&self, app: &AppHandle) {
+        self.start_enabled_addons(app, Some(false));
+    }
+
+    /// Запускает включённые платные аддоны (вызывается после проверки лицензии).
+    pub fn start_all_paid_enabled(&self, app: &AppHandle) {
+        self.start_enabled_addons(app, Some(true));
+    }
+
+    fn start_enabled_addons(&self, app: &AppHandle, paid: Option<bool>) {
         let config = read_hub_config(&self.data_dir);
         for addon in scan_addons(&self.addons_dir, &config.disabled_addons) {
-            if addon.enabled {
-                if let Err(err) = self.start_addon(app, &addon.id) {
-                    hub_log(&format!("аддон {} не запущен: {err}", addon.id));
-                }
+            if !addon.enabled || paid.is_some_and(|want| addon.paid != want) {
+                continue;
+            }
+            if let Err(err) = self.start_addon(app, &addon.id) {
+                hub_log(&format!("аддон {} не запущен: {err}", addon.id));
+            }
+        }
+    }
+
+    /// Останавливает запущенные платные аддоны без действующей лицензии.
+    pub fn stop_disallowed_paid_addons(&self) {
+        let config = read_hub_config(&self.data_dir);
+        for addon in scan_addons(&self.addons_dir, &config.disabled_addons) {
+            if addon.paid
+                && self.is_running(&addon.id)
+                && crate::licenses::ensure_addon_allowed(&self.data_dir, &addon.id, true).is_err()
+            {
+                self.stop_process(&addon.id);
+                hub_log(&format!(
+                    "аддон {} остановлен: нет активной лицензии",
+                    addon.id
+                ));
             }
         }
     }
@@ -595,7 +622,12 @@ impl AddonManager {
         let id = peek_manifest(source)?.id;
         self.stop_process(&id);
         let manifest = install_addon_package(source, &self.addons_dir)?;
-        self.set_enabled_in_config(&manifest.id, true)?;
+        // Платный аддон без активной лицензии устанавливаем выключенным:
+        // включить его можно будет после активации ключа.
+        let allowed =
+            crate::licenses::ensure_addon_allowed(&self.data_dir, &manifest.id, manifest.paid)
+                .is_ok();
+        self.set_enabled_in_config(&manifest.id, allowed)?;
         Ok(manifest)
     }
 
@@ -634,11 +666,19 @@ impl AddonManager {
         if !is_valid_addon_id(id) {
             return Err("Недопустимый id аддона".into());
         }
-        self.set_enabled_in_config(id, enabled)?;
-        if enabled {
-            self.start_addon(app, id)?;
-        } else {
+        if !enabled {
+            self.set_enabled_in_config(id, false)?;
             self.stop_process(id);
+            return Ok(());
+        }
+        // Сначала проверяем, что аддон можно запустить (для платного — лицензию),
+        // и только потом включаем в конфиге, чтобы при отказе состояние не расходилось.
+        let manifest = read_manifest(&self.addons_dir.join(id).join("manifest.json"))?;
+        crate::licenses::ensure_addon_allowed(&self.data_dir, &manifest.id, manifest.paid)?;
+        self.set_enabled_in_config(id, true)?;
+        if let Err(err) = self.start_addon(app, id) {
+            let _ = self.set_enabled_in_config(id, false);
+            return Err(err);
         }
         Ok(())
     }
@@ -1000,7 +1040,11 @@ pub async fn install_addon(
         .map_err(|e| e.to_string())??;
     let manager = Arc::clone(&manager);
     tokio::task::spawn_blocking(move || {
-        manager.start_addon(&app, &manifest.id)?;
+        // Платный аддон без лицензии установлен выключенным: это не ошибка
+        // установки, просто не запускаем его до активации ключа.
+        if manager.info(&manifest.id)?.enabled {
+            manager.start_addon(&app, &manifest.id)?;
+        }
         manager.info(&manifest.id)
     })
     .await
@@ -1158,6 +1202,39 @@ mod tests {
         assert!(list[0].enabled);
         let disabled = scan_addons(&addons, &["zapret".to_string()]);
         assert!(!disabled[0].enabled);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn paid_addon_installs_disabled_without_license() {
+        let root = temp_dir("paid");
+        let src = root.join("pkg");
+        fs::create_dir_all(src.join("ui")).expect("ui");
+        fs::create_dir_all(src.join("backend")).expect("backend");
+        fs::write(src.join("ui/index.html"), "<div>ok</div>").expect("html");
+        fs::write(src.join("ui/panel.js"), "console.log(1)").expect("js");
+        fs::write(src.join("backend/test.exe"), b"MZ").expect("exe");
+        let mut manifest = valid_manifest("avalon");
+        manifest.paid = true;
+        fs::write(
+            src.join("manifest.json"),
+            serde_json::to_string(&manifest).expect("manifest"),
+        )
+        .expect("manifest file");
+
+        let manager = AddonManager::new(root.clone());
+        manager.install(&src).expect("install");
+        assert!(!manager.info("avalon").expect("info").enabled);
+
+        let license = crate::licenses::LicenseConfig {
+            token: "tok".into(),
+            addon: "avalon".into(),
+            valid_until: u64::MAX,
+            ..Default::default()
+        };
+        crate::licenses::write_license_config(&root, &license).expect("license");
+        manager.install(&src).expect("reinstall");
+        assert!(manager.info("avalon").expect("info").enabled);
         let _ = fs::remove_dir_all(&root);
     }
 

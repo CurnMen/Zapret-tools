@@ -10,7 +10,7 @@
   const FLASH_KEY = 'zapretHub.flash';
 
   let addons = [];
-    let hubConfig = { auto_check_updates: true };
+  let hubConfig = { auto_check_updates: true };
   let licenseStatus = null;
   let activeView = 'manager';
   const loaded = new Map();
@@ -294,7 +294,7 @@
         <div class="addon-card">
           <div class="addon-card-icon">${iconHtml(addon)}</div>
           <div class="addon-card-body">
-                        <div class="addon-card-title">
+            <div class="addon-card-title">
               <span>${escapeHtml(addon.name)}</span>
               ${addon.paid ? '<span class="addon-card-paid">Платный</span>' : ''}
               <span class="addon-card-version">v${escapeHtml(addon.version)}</span>
@@ -321,7 +321,7 @@
     }).join('');
   }
 
-    async function refreshAddons() {
+  async function refreshAddons() {
     try {
       addons = await tauriInvoke('list_addons');
     } catch (err) {
@@ -527,11 +527,17 @@
     showToast('Устанавливаю аддон…', 'info');
     try {
       const info = await tauriInvoke('install_addon', { path });
-      showToast('Аддон «' + info.name + '» установлен.', 'success');
       await refreshAddons();
-      await openAddon(info.id);
+      if (info.enabled) {
+        showToast('Аддон «' + info.name + '» установлен.', 'success');
+        await openAddon(info.id);
+      } else {
+        showToast('Аддон «' + info.name + '» установлен. Для запуска нужна лицензия — активируйте ключ ниже.', 'info', { timeout: 10000 });
+        showManager();
+      }
     } catch (err) {
       showToast('Не удалось установить аддон: ' + err, 'error', { timeout: 12000 });
+      await refreshAddons();
     } finally {
       button.disabled = false;
     }
@@ -601,7 +607,7 @@
 
     try { hubConfig = await tauriInvoke('get_hub_config'); } catch { /* значения по умолчанию */ }
     $id('toggleAppUpdates').checked = hubConfig.auto_check_updates !== false;
-        $id('licenseActivateBtn').onclick = activateLicense;
+    $id('licenseActivateBtn').onclick = activateLicense;
     const licenseCheckBtn = $id('licenseCheckBtn');
     if (licenseCheckBtn) licenseCheckBtn.onclick = () => checkLicense(true);
     const licenseClearBtn = $id('licenseClearBtn');
@@ -617,7 +623,7 @@
     }
 
     $id('toggleAppUpdates').onchange = async (e) => {
-      hubConfig.auto_check_updates = e.target.checked;
+      hubConfig.auto_check_updates = e.target.checked;
       try {
         await tauriInvoke('set_auto_check_updates', { enabled: e.target.checked });
       } catch (err) {

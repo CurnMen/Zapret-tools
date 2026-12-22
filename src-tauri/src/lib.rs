@@ -113,13 +113,20 @@ pub fn run() {
             }
             let manager = Arc::new(AddonManager::new(data_dir.clone()));
             app.manage(Arc::clone(&manager));
-            manager.start_all_enabled(app.handle());
+            // Бесплатные аддоны не зависят от лицензии — запускаем сразу.
+            manager.start_all_free_enabled(app.handle());
 
+            // Платные запускаем только после проверки лицензии на сервере:
+            // если ключ отозван, аддон не должен успеть стартовать.
             let license_dir = data_dir.clone();
+            let license_manager = Arc::clone(&manager);
+            let license_app = app.handle().clone();
             tauri::async_runtime::spawn(async move {
                 if let Err(err) = licenses::startup_check(&license_dir).await {
                     addons::hub_log(&format!("проверка лицензии: {err}"));
                 }
+                license_manager.stop_disallowed_paid_addons();
+                license_manager.start_all_paid_enabled(&license_app);
             });
 
             let args: Vec<String> = std::env::args().collect();

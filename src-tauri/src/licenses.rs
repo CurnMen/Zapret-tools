@@ -258,6 +258,7 @@ fn server_error_text(code: &str, status: u16, message: Option<&str>) -> String {
             "Ключ уже используется на другом компьютере (лимит устройств).".to_string()
         }
         "wrong_device" => "Ключ привязан к другому компьютеру.".to_string(),
+        "device_not_found" => "Устройство лицензии не найдено. Введите ключ заново.".to_string(),
         "unknown_token" => "Сессия лицензии устарела. Введите ключ заново.".to_string(),
         "license_expired" => "Срок действия лицензии истёк.".to_string(),
         "not_allowed" => "Ключ не подходит к этому аддону.".to_string(),
@@ -398,6 +399,12 @@ pub async fn startup_check(data_dir: &Path) -> Result<(), String> {
 
 // ---------- Команды Tauri ----------
 
+fn stop_disallowed_paid_addons(app: &AppHandle) {
+    if let Some(manager) = app.try_state::<std::sync::Arc<crate::addons::AddonManager>>() {
+        manager.stop_disallowed_paid_addons();
+    }
+}
+
 #[tauri::command]
 pub fn get_license_status(app: AppHandle) -> Result<LicenseStatus, String> {
     let data_dir = app
@@ -414,6 +421,7 @@ pub async fn activate_license(app: AppHandle, key: String) -> Result<LicenseStat
         .app_data_dir()
         .unwrap_or_else(|_| crate::addons::default_data_dir());
     activate_config(&data_dir, &key).await?;
+    stop_disallowed_paid_addons(&app);
     Ok(status_from(&read_license_config(&data_dir), now_unix()))
 }
 
@@ -423,7 +431,9 @@ pub async fn check_license(app: AppHandle) -> Result<LicenseStatus, String> {
         .path()
         .app_data_dir()
         .unwrap_or_else(|_| crate::addons::default_data_dir());
-    check_config(&data_dir).await?;
+    let result = check_config(&data_dir).await;
+    stop_disallowed_paid_addons(&app);
+    result?;
     Ok(status_from(&read_license_config(&data_dir), now_unix()))
 }
 
@@ -439,6 +449,7 @@ pub fn clear_license(app: AppHandle) -> Result<LicenseStatus, String> {
         ..LicenseConfig::default()
     };
     write_license_config(&data_dir, &config)?;
+    stop_disallowed_paid_addons(&app);
     Ok(status_from(&config, now_unix()))
 }
 
@@ -556,6 +567,10 @@ mod tests {
         assert_eq!(
             server_error_text("unknown_key", 404, None),
             "Ключ не найден. Проверьте написание."
+        );
+        assert_eq!(
+            server_error_text("device_not_found", 403, None),
+            "Устройство лицензии не найдено. Введите ключ заново."
         );
         assert_eq!(server_error_text("nope", 500, Some("boom")), "boom");
         assert!(server_error_text("nope", 500, None).contains("500"));

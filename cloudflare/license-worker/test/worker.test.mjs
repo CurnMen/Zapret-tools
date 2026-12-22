@@ -105,13 +105,11 @@ test('activation binds a key to one computer and checks it', async () => {
   assert.equal(bad.data.error, 'unknown_key');
 
   const first = await call(env, '/activate', { key: key.toLowerCase(), device: DEVICE_A });
-  console.log('FIRST', JSON.stringify(first));
   assert.equal(first.status, 200);
   assert.equal(first.data.addon, 'avalon');
   assert.ok(first.data.token.length >= 32);
 
   const check = await call(env, '/check', { token: first.data.token, device: DEVICE_A });
-  console.log('CHECK', JSON.stringify(check));
   assert.equal(check.status, 200);
   assert.equal(check.data.status, 'ok');
 

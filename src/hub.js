@@ -172,9 +172,39 @@
     return addons.find((item) => item.id === id) || null;
   }
 
+  // --- Порядок вкладок ---
+  const TAB_ORDER_KEY = 'zapretHub.tabOrder';
+  let lastTabDragAt = 0;
+
+  function loadTabOrder() {
+    try {
+      const value = JSON.parse(localStorage.getItem(TAB_ORDER_KEY) || '[]');
+      return Array.isArray(value) ? value.filter((id) => typeof id === 'string') : [];
+    } catch {
+      return [];
+    }
+  }
+
+  function saveTabOrder(ids) {
+    try { localStorage.setItem(TAB_ORDER_KEY, JSON.stringify(ids)); } catch { /* порядок не сохранится */ }
+  }
+
+  function orderedEnabledAddons() {
+    const order = loadTabOrder();
+    const rank = (id) => {
+      const index = order.indexOf(id);
+      return index === -1 ? order.length : index;
+    };
+    return addons
+      .filter((item) => item.enabled)
+      .map((item, index) => ({ item, index }))
+      .sort((a, b) => rank(a.item.id) - rank(b.item.id) || a.index - b.index)
+      .map((entry) => entry.item);
+  }
+
   function renderNav() {
     const tabs = $id('addonTabs');
-    const enabled = addons.filter((item) => item.enabled);
+    const enabled = orderedEnabledAddons();
     const addonTabs = enabled.map((addon) => `
         <button class="workspace-tab ${activeView === addon.id ? 'active' : ''}" type="button" data-view="${escapeHtml(addon.id)}" title="${escapeHtml(addon.description || addon.name)}">
           ${iconHtml(addon)}
@@ -185,6 +215,69 @@
           <svg class="icon"><use href="#i-settings"></use></svg>
           <span class="addon-tab-name">Аддоны</span>
         </button>`;
+  }
+
+  function bindTabDrag() {
+    const container = $id('addonTabs');
+    if (!container) return;
+    let drag = null;
+
+    function stopDrag(commit) {
+      if (!drag) return;
+      const { tab, moved } = drag;
+      drag = null;
+      tab.classList.remove('dragging');
+      document.body.classList.remove('tab-dragging');
+      if (!moved) return;
+      lastTabDragAt = Date.now();
+      if (!commit) return;
+      const order = [...container.querySelectorAll('.workspace-tab[data-view]')]
+        .map((node) => node.dataset.view)
+        .filter((id) => id && id !== 'manager');
+      saveTabOrder(order);
+    }
+
+    container.addEventListener('pointerdown', (event) => {
+      if (event.button !== 0) return;
+      const tab = event.target.closest('.workspace-tab[data-view]');
+      if (!tab || tab.dataset.view === 'manager') return;
+      drag = { tab, startX: event.clientX, pointerId: event.pointerId, moved: false };
+    });
+
+    window.addEventListener('pointermove', (event) => {
+      if (!drag || event.pointerId !== drag.pointerId) return;
+      if (!drag.moved && Math.abs(event.clientX - drag.startX) < 5) return;
+      if (!drag.moved) {
+        drag.moved = true;
+        drag.tab.classList.add('dragging');
+        document.body.classList.add('tab-dragging');
+      }
+      event.preventDefault();
+      const addonTabs = [...container.querySelectorAll('.workspace-tab[data-view]')]
+        .filter((node) => node !== drag.tab && node.dataset.view !== 'manager');
+      const manager = container.querySelector('.hub-tab-manager');
+      let target = manager;
+      for (const tab of addonTabs) {
+        const rect = tab.getBoundingClientRect();
+        if (event.clientX < rect.left + rect.width / 2) {
+          target = tab;
+          break;
+        }
+      }
+      if (target && drag.tab.nextElementSibling !== target) {
+        container.insertBefore(drag.tab, target);
+      }
+    });
+
+    window.addEventListener('pointerup', (event) => {
+      if (!drag || event.pointerId !== drag.pointerId) return;
+      stopDrag(true);
+    });
+    window.addEventListener('pointercancel', (event) => {
+      if (!drag || event.pointerId !== drag.pointerId) return;
+      stopDrag(false);
+    });
+    window.addEventListener('blur', () => stopDrag(false));
   }
 
   function renderManager() {
@@ -440,7 +533,9 @@
       $id('addonsDirHint').textContent = 'Папка аддонов: ' + dir;
     }).catch(() => { /* подсказка не критична */ });
 
+    bindTabDrag();
     $id('addonTabs').addEventListener('click', (event) => {
+      if (Date.now() - lastTabDragAt < 250) return;
       const button = event.target.closest('[data-view]');
       if (!button) return;
       if (button.dataset.view === 'manager') showManager();
@@ -464,7 +559,7 @@
       try { sessionStorage.removeItem(FLASH_KEY); } catch { /* не критично */ }
       if (flash) showToast(flash, 'info');
     }
-    const first = addons.find((addon) => addon.enabled);
+    const first = orderedEnabledAddons()[0];
     if (first) await openAddon(first.id);
     else showManager();
     scheduleAppUpdateCheck();

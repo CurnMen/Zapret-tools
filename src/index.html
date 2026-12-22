@@ -147,6 +147,10 @@
     .workspace-tab:hover { color: var(--text-2); background: var(--surface); }
     .workspace-tab .icon { width: 15px; height: 15px; }
     .workspace-tab.active { color: var(--text); background: var(--surface); border-color: var(--line); border-bottom-color: var(--surface); box-shadow: inset 0 2px 0 var(--accent); }
+    .hub-tabs .workspace-tab:not(.hub-tab-manager) { cursor: grab; }
+    body.tab-dragging { user-select: none; }
+    body.tab-dragging .hub-tabs .workspace-tab { cursor: grabbing; }
+    .workspace-tab.dragging { opacity: 0.55; background: var(--surface-raised); color: var(--text); }
     .workspace { display: none; }
     .workspace.active { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; animation: content-in 200ms var(--ease); }
 

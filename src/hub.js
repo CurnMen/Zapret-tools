@@ -10,7 +10,8 @@
   const FLASH_KEY = 'zapretHub.flash';
 
   let addons = [];
-  let hubConfig = { auto_check_updates: true };
+    let hubConfig = { auto_check_updates: true };
+  let licenseStatus = null;
   let activeView = 'manager';
   const loaded = new Map();
 
@@ -293,8 +294,9 @@
         <div class="addon-card">
           <div class="addon-card-icon">${iconHtml(addon)}</div>
           <div class="addon-card-body">
-            <div class="addon-card-title">
+                        <div class="addon-card-title">
               <span>${escapeHtml(addon.name)}</span>
+              ${addon.paid ? '<span class="addon-card-paid">Платный</span>' : ''}
               <span class="addon-card-version">v${escapeHtml(addon.version)}</span>
               <span class="addon-status"><span class="status-dot ${dotClass}"></span>${statusText}</span>
             </div>
@@ -319,7 +321,7 @@
     }).join('');
   }
 
-  async function refreshAddons() {
+    async function refreshAddons() {
     try {
       addons = await tauriInvoke('list_addons');
     } catch (err) {
@@ -328,6 +330,92 @@
     }
     renderNav();
     renderManager();
+  }
+
+  function formatUnixDate(ts) {
+    if (!ts) return '';
+    try { return new Date(ts * 1000).toLocaleDateString('ru-RU'); } catch { return ''; }
+  }
+
+  function renderLicense() {
+    const statusEl = $id('licenseStatus');
+    if (!statusEl) return;
+    const dot = $id('licenseDot');
+    if (!licenseStatus) {
+      statusEl.textContent = 'Не удалось получить состояние лицензии';
+      if (dot) dot.classList.remove('on');
+      return;
+    }
+    if (dot) dot.classList.toggle('on', !!licenseStatus.active);
+    if (licenseStatus.active) {
+      const until = licenseStatus.expires_at ? ('до ' + formatUnixDate(licenseStatus.expires_at)) : 'бессрочно';
+      statusEl.textContent = licenseStatus.addon
+        ? ('Активна (' + licenseStatus.addon + '), ' + until)
+        : ('Активна, ' + until);
+    } else if (licenseStatus.configured) {
+      statusEl.textContent = licenseStatus.last_error || 'Лицензия не активна';
+    } else {
+      statusEl.textContent = 'Не активирована';
+    }
+    const input = $id('licenseKeyInput');
+    if (input && document.activeElement !== input) input.value = licenseStatus.key || '';
+    const checkBtn = $id('licenseCheckBtn');
+    if (checkBtn) checkBtn.hidden = !licenseStatus.configured;
+    const clearBtn = $id('licenseClearBtn');
+    if (clearBtn) clearBtn.hidden = !licenseStatus.configured && !licenseStatus.key;
+    const hint = $id('licenseHint');
+    if (hint) {
+      hint.textContent = (licenseStatus.last_error && !licenseStatus.active)
+        ? ('Последняя ошибка: ' + licenseStatus.last_error)
+        : 'Ключ привязывается к этому компьютеру. Платные аддоны запускаются только с активной лицензией.';
+    }
+  }
+
+  async function refreshLicense() {
+    try { licenseStatus = await tauriInvoke('get_license_status'); }
+    catch (err) { licenseStatus = null; console.error(err); }
+    renderLicense();
+  }
+
+  async function activateLicense() {
+    const input = $id('licenseKeyInput');
+    const key = input ? input.value.trim() : '';
+    if (!key) { showToast('Введите ключ лицензии.', 'error'); if (input) input.focus(); return; }
+    const btn = $id('licenseActivateBtn');
+    if (btn) btn.disabled = true;
+    try {
+      licenseStatus = await tauriInvoke('activate_license', { key });
+      renderLicense();
+      showToast('Лицензия активирована.', 'success');
+      await refreshAddons();
+    } catch (err) {
+      showToast('Не удалось активировать ключ: ' + err, 'error', { timeout: 10000 });
+      await refreshLicense();
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  }
+
+  async function checkLicense(manual) {
+    try {
+      licenseStatus = await tauriInvoke('check_license');
+    } catch (err) {
+      if (manual) showToast('Проверка лицензии: ' + err, 'error', { timeout: 10000 });
+    }
+    await refreshLicense();
+    if (manual) showToast(licenseStatus && licenseStatus.active ? 'Лицензия действительна.' : 'Лицензия не активна.', licenseStatus && licenseStatus.active ? 'success' : 'info');
+  }
+
+  async function clearLicense() {
+    if (!(await showConfirm('Удалить ключ лицензии с этого компьютера?'))) return;
+    try {
+      licenseStatus = await tauriInvoke('clear_license');
+      renderLicense();
+      showToast('Ключ лицензии удалён.', 'info');
+      await refreshAddons();
+    } catch (err) {
+      showToast('Не удалось удалить ключ: ' + err, 'error');
+    }
   }
 
   function showManager() {
@@ -513,8 +601,23 @@
 
     try { hubConfig = await tauriInvoke('get_hub_config'); } catch { /* значения по умолчанию */ }
     $id('toggleAppUpdates').checked = hubConfig.auto_check_updates !== false;
+        $id('licenseActivateBtn').onclick = activateLicense;
+    const licenseCheckBtn = $id('licenseCheckBtn');
+    if (licenseCheckBtn) licenseCheckBtn.onclick = () => checkLicense(true);
+    const licenseClearBtn = $id('licenseClearBtn');
+    if (licenseClearBtn) licenseClearBtn.onclick = clearLicense;
+    const licenseKeyInput = $id('licenseKeyInput');
+    if (licenseKeyInput) licenseKeyInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') { e.preventDefault(); activateLicense(); }
+    });
+
+    await refreshLicense();
+    if (licenseStatus && licenseStatus.configured) {
+      checkLicense(false);
+    }
+
     $id('toggleAppUpdates').onchange = async (e) => {
-      hubConfig.auto_check_updates = e.target.checked;
+      hubConfig.auto_check_updates = e.target.checked;
       try {
         await tauriInvoke('set_auto_check_updates', { enabled: e.target.checked });
       } catch (err) {

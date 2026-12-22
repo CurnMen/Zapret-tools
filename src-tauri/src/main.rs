@@ -41,6 +41,42 @@ fn main() {
                 std::process::exit(1);
             }
         },
+        Some("license-status") => match zapret_tools_lib::cli_license_status() {
+            Ok(text) => {
+                println!("{text}");
+                return;
+            }
+            Err(err) => {
+                eprintln!("{err}");
+                std::process::exit(1);
+            }
+        },
+        Some("license-activate") => {
+            let Some(key) = args.get(2) else {
+                eprintln!("license-activate требует ключ");
+                std::process::exit(2);
+            };
+            match zapret_tools_lib::cli_license_activate(key) {
+                Ok(text) => {
+                    println!("{text}");
+                    return;
+                }
+                Err(err) => {
+                    eprintln!("{err}");
+                    std::process::exit(1);
+                }
+            }
+        }
+        Some("license-check") => match zapret_tools_lib::cli_license_check() {
+            Ok(text) => {
+                println!("{text}");
+                return;
+            }
+            Err(err) => {
+                eprintln!("{err}");
+                std::process::exit(1);
+            }
+        },
         _ => {}
     }
 

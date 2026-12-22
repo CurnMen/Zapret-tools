@@ -438,6 +438,12 @@
     .addon-card-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
     .hub-settings { padding: 12px; flex: none; }
     .hub-settings .status-row { padding: 6px 0; flex-wrap: wrap; }
+    .license-row { column-gap: 12px; row-gap: 8px; }
+    .license-row .input { flex: 1 1 240px; width: auto; min-width: 0; font-family: var(--font-mono); text-transform: uppercase; letter-spacing: 0.04em; }
+    .license-row .status { min-width: 0; }
+    .license-row .btn { height: 30px; }
+    .license-dot { margin-top: 2px; }
+    .addon-card-paid { display: inline-flex; align-items: center; height: 20px; padding: 0 7px; flex: none; background: var(--accent-soft); border: 1px solid rgba(203, 166, 247, 0.3); border-radius: 5px; color: var(--accent); font: 500 10px/1 var(--font-ui); letter-spacing: 0.04em; }
     .empty-state { padding: 24px 12px; text-align: center; color: var(--text-3); font-size: 12px; line-height: 18px; border: 1px dashed var(--line-strong); border-radius: var(--radius-lg); }
     .addon-status { display: inline-flex; align-items: center; gap: 6px; font: 400 11px/16px var(--font-ui); color: var(--text-3); }
     .addon-status .status-dot.on { background: var(--positive); }
@@ -518,6 +524,23 @@
             </label>
           </div>
           <p class="hint" id="addonsDirHint" style="margin-top:4px;"></p>
+        </div>
+        <div class="panel hub-settings">
+          <h3 class="section-title">Лицензия</h3>
+          <div class="status-row license-row">
+            <span class="status-dot license-dot" id="licenseDot"></span>
+            <div class="status">
+              <span class="meta-label">Платные аддоны</span>
+              <span class="status-value" id="licenseStatus">Загрузка…</span>
+            </div>
+            <button id="licenseCheckBtn" class="btn btn-secondary btn-sm" type="button" hidden>Проверить</button>
+          </div>
+          <div class="status-row license-row">
+            <input id="licenseKeyInput" class="input" type="text" placeholder="XXXX-XXXX-XXXX-XXXX" autocomplete="off" spellcheck="false" aria-label="Ключ лицензии">
+            <button id="licenseActivateBtn" class="btn btn-primary btn-sm" type="button">Активировать</button>
+            <button id="licenseClearBtn" class="btn btn-danger btn-sm" type="button" hidden>Удалить ключ</button>
+          </div>
+          <p class="hint" id="licenseHint">Ключ привязывается к этому компьютеру. Платные аддоны запускаются только с активной лицензией.</p>
         </div>
       </section>
     </main>

@@ -66,6 +66,9 @@ pub struct AddonManifest {
     pub backend: String,
     #[serde(default)]
     pub min_hub_version: Option<String>,
+    /// Платный аддон: запускается только с активной лицензией.
+    #[serde(default)]
+    pub paid: bool,
 }
 
 /// Аддон для интерфейса хаба.
@@ -82,6 +85,8 @@ pub struct AddonInfo {
     pub backend: String,
     pub enabled: bool,
     pub running: bool,
+    /// Платный аддон: запускается только с активной лицензией.
+    pub paid: bool,
 }
 
 /// Папка данных хаба (`%APPDATA%\com.zapret.tools`).
@@ -481,6 +486,7 @@ pub fn scan_addons(addons: &Path, disabled: &[String]) -> Vec<AddonInfo> {
             backend: manifest.backend.clone(),
             enabled,
             running: false,
+            paid: manifest.paid,
         });
     }
     result.sort_by_key(|a| a.name.to_lowercase());
@@ -544,6 +550,7 @@ impl AddonManager {
             backend: manifest.backend.clone(),
             enabled: self.is_enabled(&manifest.id),
             running: self.is_running(&manifest.id),
+            paid: manifest.paid,
         }
     }
 
@@ -656,6 +663,7 @@ impl AddonManager {
         }
         let dir = self.addons_dir.join(id);
         let manifest = read_manifest(&dir.join("manifest.json"))?;
+        crate::licenses::ensure_addon_allowed(&self.data_dir, &manifest.id, manifest.paid)?;
         let exe = dir.join(&manifest.backend);
         if !exe.is_file() {
             return Err(format!("Не найден бэкенд аддона: {}", exe.display()));
@@ -1084,6 +1092,7 @@ mod tests {
             style: None,
             backend: "backend/test.exe".into(),
             min_hub_version: None,
+            paid: false,
         }
     }
 

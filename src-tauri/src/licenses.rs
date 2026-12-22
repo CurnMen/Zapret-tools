@@ -1,0 +1,563 @@
+//! Лицензии платных аддонов.
+//!
+//! Хаб активирует ключ на сервере лицензий (Cloudflare Worker, папка
+//! `cloudflare/license-worker`), хранит токен в
+//! `%APPDATA%\com.zapret.tools\licenses.json` и не запускает аддоны с
+//! `"paid": true` в manifest.json без активной лицензии.
+
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use tauri::{AppHandle, Manager};
+
+/// Адрес сервера лицензий. Замените на свой после деплоя Worker.
+pub const DEFAULT_LICENSE_API: &str = "https://zapret-license.example.workers.dev";
+/// Льготный период работы без связи с сервером после удачной проверки.
+pub const OFFLINE_GRACE_SECONDS: u64 = 3 * 24 * 60 * 60;
+const REQUEST_TIMEOUT_SECS: u64 = 15;
+const LICENSE_FILE: &str = "licenses.json";
+
+#[derive(Debug, Serialize, Deserialize, Clone, Default)]
+pub struct LicenseConfig {
+    #[serde(default)]
+    pub api_url: Option<String>,
+    #[serde(default)]
+    pub key: String,
+    #[serde(default)]
+    pub token: String,
+    #[serde(default)]
+    pub addon: String,
+    #[serde(default)]
+    pub expires_at: u64,
+    #[serde(default)]
+    pub checked_at: u64,
+    #[serde(default)]
+    pub valid_until: u64,
+    #[serde(default)]
+    pub last_error: String,
+}
+
+#[derive(Debug, Serialize, Clone, Default)]
+pub struct LicenseStatus {
+    pub configured: bool,
+    pub api_url: String,
+    pub key: String,
+    pub addon: String,
+    pub active: bool,
+    pub expires_at: u64,
+    pub checked_at: u64,
+    pub valid_until: u64,
+    pub last_error: String,
+}
+
+fn license_path(data_dir: &Path) -> PathBuf {
+    data_dir.join(LICENSE_FILE)
+}
+
+pub fn read_license_config(data_dir: &Path) -> LicenseConfig {
+    let path = license_path(data_dir);
+    let Ok(text) = std::fs::read_to_string(&path) else {
+        return LicenseConfig::default();
+    };
+    serde_json::from_str(&text).unwrap_or_default()
+}
+
+pub fn write_license_config(data_dir: &Path, config: &LicenseConfig) -> Result<(), String> {
+    std::fs::create_dir_all(data_dir).map_err(|e| e.to_string())?;
+    let text = serde_json::to_string_pretty(config).map_err(|e| e.to_string())?;
+    std::fs::write(license_path(data_dir), text).map_err(|e| e.to_string())
+}
+
+pub fn api_url(config: &LicenseConfig) -> String {
+    if let Some(url) = &config.api_url {
+        if !url.trim().is_empty() {
+            return url.trim().to_string();
+        }
+    }
+    if let Ok(url) = std::env::var("ZAPRET_LICENSES_API") {
+        if !url.trim().is_empty() {
+            return url.trim().to_string();
+        }
+    }
+    DEFAULT_LICENSE_API.to_string()
+}
+
+fn now_unix() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+pub fn is_active(config: &LicenseConfig, now: u64) -> bool {
+    !config.token.trim().is_empty() && config.valid_until > now
+}
+
+pub fn allows(config: &LicenseConfig, addon: &str, paid: bool, now: u64) -> Result<(), String> {
+    if !paid {
+        return Ok(());
+    }
+    if config.token.trim().is_empty() {
+        return Err(format!(
+            "Аддон «{addon}» платный: введите ключ лицензии на вкладке «Аддоны»"
+        ));
+    }
+    if !config.addon.trim().is_empty() && config.addon.trim() != addon {
+        return Err(format!("Ключ лицензии не подходит к аддону «{addon}»"));
+    }
+    if config.valid_until <= now {
+        if config.last_error.trim().is_empty() {
+            return Err(format!("Лицензия аддона «{addon}» не активна"));
+        }
+        return Err(config.last_error.clone());
+    }
+    Ok(())
+}
+
+pub fn status_from(config: &LicenseConfig, now: u64) -> LicenseStatus {
+    LicenseStatus {
+        configured: !config.token.trim().is_empty(),
+        api_url: api_url(config),
+        key: config.key.clone(),
+        addon: config.addon.clone(),
+        active: is_active(config, now),
+        expires_at: config.expires_at,
+        checked_at: config.checked_at,
+        valid_until: config.valid_until,
+        last_error: config.last_error.clone(),
+    }
+}
+
+pub fn ensure_addon_allowed(data_dir: &Path, addon: &str, paid: bool) -> Result<(), String> {
+    let config = read_license_config(data_dir);
+    allows(&config, addon, paid, now_unix())
+}
+
+#[derive(Serialize, Clone, Debug)]
+struct DeviceIdentity {
+    components: Vec<String>,
+    name: String,
+}
+
+fn sha256_hex(value: &str) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(value.as_bytes());
+    format!("{:x}", hasher.finalize())
+}
+
+fn component_hash(kind: &str, value: &str) -> Option<String> {
+    let value = value.trim();
+    if value.is_empty() {
+        return None;
+    }
+    let lower = value.to_ascii_lowercase();
+    // Пустые идентификаторы (нулевой UUID и т. п.) не дают пользы.
+    if lower.chars().all(|c| c == '0' || c == 'f' || c == '-') {
+        return None;
+    }
+    Some(sha256_hex(&format!("zapret-license-device:{kind}:{value}")))
+}
+
+#[cfg(windows)]
+fn run_fingerprint_script() -> Result<String, String> {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let script = r#"$ErrorActionPreference = 'SilentlyContinue'; $guid = (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Cryptography' -Name MachineGuid).MachineGuid; $vol = (Get-CimInstance Win32_LogicalDisk -Filter "DeviceID='$env:SystemDrive'").VolumeSerialNumber; $uuid = (Get-CimInstance Win32_ComputerSystemProduct).UUID; [pscustomobject]@{ guid = [string]$guid; vol = [string]$vol; uuid = [string]$uuid } | ConvertTo-Json -Compress"#;
+    let output = Command::new("powershell")
+        .args(["-NoProfile", "-NonInteractive", "-Command", script])
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+        .map_err(|e| format!("Не удалось запустить PowerShell: {e}"))?;
+    if !output.status.success() {
+        return Err("Не удалось прочитать идентификаторы компьютера".into());
+    }
+    Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
+}
+
+#[cfg(not(windows))]
+fn run_fingerprint_script() -> Result<String, String> {
+    Err("Лицензии поддерживаются только в Windows".into())
+}
+
+fn device_identity() -> Result<DeviceIdentity, String> {
+    let raw = run_fingerprint_script()?;
+    let parsed: Value = serde_json::from_str(&raw)
+        .map_err(|_| "Не удалось разобрать ответ PowerShell".to_string())?;
+    let mut components = Vec::new();
+    if let Some(hash) = parsed
+        .get("guid")
+        .and_then(Value::as_str)
+        .and_then(|v| component_hash("guid", v))
+    {
+        components.push(hash);
+    }
+    if let Some(hash) = parsed
+        .get("vol")
+        .and_then(Value::as_str)
+        .and_then(|v| component_hash("vol", v))
+    {
+        components.push(hash);
+    }
+    if let Some(hash) = parsed
+        .get("uuid")
+        .and_then(Value::as_str)
+        .and_then(|v| component_hash("uuid", v))
+    {
+        components.push(hash);
+    }
+    if components.len() < 2 {
+        return Err("Не удалось определить идентификатор компьютера".into());
+    }
+    let name = std::env::var("COMPUTERNAME").unwrap_or_default();
+    Ok(DeviceIdentity { components, name })
+}
+
+async fn device_identity_async() -> Result<DeviceIdentity, String> {
+    tokio::task::spawn_blocking(device_identity)
+        .await
+        .map_err(|e| format!("Не удалось собрать отпечаток устройства: {e}"))?
+}
+
+fn http_client() -> Result<reqwest::Client, String> {
+    reqwest::Client::builder()
+        .timeout(Duration::from_secs(REQUEST_TIMEOUT_SECS))
+        .pool_max_idle_per_host(0)
+        .build()
+        .map_err(|e| format!("Не удалось создать HTTP-клиент: {e}"))
+}
+
+async fn post_json(
+    client: &reqwest::Client,
+    url: &str,
+    bearer: Option<&str>,
+    body: &Value,
+) -> Result<(u16, Value), String> {
+    let mut request = client.post(url).json(body);
+    if let Some(token) = bearer {
+        request = request.bearer_auth(token);
+    }
+    let response = request
+        .send()
+        .await
+        .map_err(|e| format!("Сервер лицензий недоступен: {e}"))?;
+    let code = response.status().as_u16();
+    let text = response.text().await.unwrap_or_default();
+    let value = serde_json::from_str(&text).unwrap_or(Value::Null);
+    Ok((code, value))
+}
+
+fn server_error_text(code: &str, status: u16, message: Option<&str>) -> String {
+    match code {
+        "unknown_key" => "Ключ не найден. Проверьте написание.".to_string(),
+        "key_revoked" => "Ключ отозван.".to_string(),
+        "key_expired" => "Срок действия ключа истёк.".to_string(),
+        "device_limit" => {
+            "Ключ уже используется на другом компьютере (лимит устройств).".to_string()
+        }
+        "wrong_device" => "Ключ привязан к другому компьютеру.".to_string(),
+        "unknown_token" => "Сессия лицензии устарела. Введите ключ заново.".to_string(),
+        "license_expired" => "Срок действия лицензии истёк.".to_string(),
+        "not_allowed" => "Ключ не подходит к этому аддону.".to_string(),
+        "bad_device" => "Не удалось прочитать идентификатор компьютера.".to_string(),
+        "missing_token" => "Нет токена лицензии.".to_string(),
+        "forbidden" => "Нет доступа к серверу лицензий.".to_string(),
+        "not_found" => "Ресурс на сервере лицензий не найден.".to_string(),
+        "method_not_allowed" => "Неверный метод запроса.".to_string(),
+        _ => {
+            if let Some(msg) = message {
+                if !msg.trim().is_empty() {
+                    return msg.to_string();
+                }
+            }
+            format!("Ошибка сервера лицензий (код {status})")
+        }
+    }
+}
+
+fn offline_valid_until(now: u64, expires_at: u64) -> u64 {
+    let grace = now.saturating_add(OFFLINE_GRACE_SECONDS);
+    if expires_at == 0 {
+        grace
+    } else {
+        grace.min(expires_at)
+    }
+}
+
+async fn activate_config(data_dir: &Path, key: &str) -> Result<LicenseConfig, String> {
+    let key = key.trim().to_uppercase();
+    if key.is_empty() {
+        return Err("Введите ключ лицензии".into());
+    }
+    let mut config = read_license_config(data_dir);
+    let api = api_url(&config);
+    let device = device_identity_async().await?;
+    let client = http_client()?;
+    let url = format!("{}/activate", api.trim_end_matches('/'));
+    let (code, body) = post_json(
+        &client,
+        &url,
+        None,
+        &json!({ "key": key, "device": device }),
+    )
+    .await?;
+    if !(200..300).contains(&code) {
+        let text = server_error_text(
+            body.get("error").and_then(Value::as_str).unwrap_or(""),
+            code,
+            body.get("message").and_then(Value::as_str),
+        );
+        config.last_error = text.clone();
+        let _ = write_license_config(data_dir, &config);
+        return Err(text);
+    }
+    let now = now_unix();
+    let token = body
+        .get("token")
+        .and_then(Value::as_str)
+        .ok_or_else(|| "Сервер лицензий вернул неполный ответ".to_string())?
+        .to_string();
+    config.key = key;
+    config.token = token;
+    config.addon = body
+        .get("addon")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    config.expires_at = body.get("expires_at").and_then(Value::as_u64).unwrap_or(0);
+    config.checked_at = body
+        .get("checked_at")
+        .and_then(Value::as_u64)
+        .unwrap_or(now);
+    config.valid_until = offline_valid_until(now, config.expires_at);
+    config.last_error.clear();
+    write_license_config(data_dir, &config)?;
+    Ok(config)
+}
+
+async fn check_config(data_dir: &Path) -> Result<(), String> {
+    let mut config = read_license_config(data_dir);
+    if config.token.trim().is_empty() {
+        return Err("Лицензия не активирована".into());
+    }
+    let api = api_url(&config);
+    let device = device_identity_async().await?;
+    let client = http_client()?;
+    let url = format!("{}/check", api.trim_end_matches('/'));
+    let now = now_unix();
+    let (code, body) = post_json(
+        &client,
+        &url,
+        Some(config.token.trim()),
+        &json!({ "device": device }),
+    )
+    .await?;
+    if (200..300).contains(&code) {
+        config.addon = body
+            .get("addon")
+            .and_then(Value::as_str)
+            .unwrap_or(&config.addon)
+            .to_string();
+        config.expires_at = body
+            .get("expires_at")
+            .and_then(Value::as_u64)
+            .unwrap_or(config.expires_at);
+        config.checked_at = body
+            .get("checked_at")
+            .and_then(Value::as_u64)
+            .unwrap_or(now);
+        config.valid_until = offline_valid_until(now, config.expires_at);
+        config.last_error.clear();
+        write_license_config(data_dir, &config)?;
+        return Ok(());
+    }
+    let text = server_error_text(
+        body.get("error").and_then(Value::as_str).unwrap_or(""),
+        code,
+        body.get("message").and_then(Value::as_str),
+    );
+    // Явный отказ сервера: лицензия не действует на этом компьютере.
+    if code < 500 {
+        config.valid_until = 0;
+    }
+    config.checked_at = now;
+    config.last_error = text.clone();
+    let _ = write_license_config(data_dir, &config);
+    Err(text)
+}
+
+pub async fn startup_check(data_dir: &Path) -> Result<(), String> {
+    let config = read_license_config(data_dir);
+    if config.token.trim().is_empty() {
+        return Ok(());
+    }
+    check_config(data_dir).await
+}
+
+// ---------- Команды Tauri ----------
+
+#[tauri::command]
+pub fn get_license_status(app: AppHandle) -> Result<LicenseStatus, String> {
+    let data_dir = app
+        .path()
+        .app_data_dir()
+        .unwrap_or_else(|_| crate::addons::default_data_dir());
+    Ok(status_from(&read_license_config(&data_dir), now_unix()))
+}
+
+#[tauri::command]
+pub async fn activate_license(app: AppHandle, key: String) -> Result<LicenseStatus, String> {
+    let data_dir = app
+        .path()
+        .app_data_dir()
+        .unwrap_or_else(|_| crate::addons::default_data_dir());
+    activate_config(&data_dir, &key).await?;
+    Ok(status_from(&read_license_config(&data_dir), now_unix()))
+}
+
+#[tauri::command]
+pub async fn check_license(app: AppHandle) -> Result<LicenseStatus, String> {
+    let data_dir = app
+        .path()
+        .app_data_dir()
+        .unwrap_or_else(|_| crate::addons::default_data_dir());
+    check_config(&data_dir).await?;
+    Ok(status_from(&read_license_config(&data_dir), now_unix()))
+}
+
+#[tauri::command]
+pub fn clear_license(app: AppHandle) -> Result<LicenseStatus, String> {
+    let data_dir = app
+        .path()
+        .app_data_dir()
+        .unwrap_or_else(|_| crate::addons::default_data_dir());
+    let api_url = read_license_config(&data_dir).api_url;
+    let config = LicenseConfig {
+        api_url,
+        ..LicenseConfig::default()
+    };
+    write_license_config(&data_dir, &config)?;
+    Ok(status_from(&config, now_unix()))
+}
+
+// ---------- CLI ----------
+
+fn block_on<F: std::future::Future>(future: F) -> F::Output {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("tokio runtime");
+    runtime.block_on(future)
+}
+
+pub fn cli_license_status() -> Result<String, String> {
+    let data_dir = crate::addons::default_data_dir();
+    let _ = crate::addons::migrate_legacy_config(&data_dir);
+    let status = status_from(&read_license_config(&data_dir), now_unix());
+    serde_json::to_string_pretty(&status).map_err(|e| e.to_string())
+}
+
+pub fn cli_license_activate(key: &str) -> Result<String, String> {
+    let data_dir = crate::addons::default_data_dir();
+    let _ = crate::addons::migrate_legacy_config(&data_dir);
+    block_on(activate_config(&data_dir, key))?;
+    let status = status_from(&read_license_config(&data_dir), now_unix());
+    serde_json::to_string_pretty(&status).map_err(|e| e.to_string())
+}
+
+pub fn cli_license_check() -> Result<String, String> {
+    let data_dir = crate::addons::default_data_dir();
+    let _ = crate::addons::migrate_legacy_config(&data_dir);
+    let _ = block_on(check_config(&data_dir));
+    let status = status_from(&read_license_config(&data_dir), now_unix());
+    serde_json::to_string_pretty(&status).map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_dir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "zapret-license-{name}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or_default()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        dir
+    }
+
+    #[test]
+    fn free_addons_do_not_need_license() {
+        let config = LicenseConfig::default();
+        assert!(allows(&config, "zapret", false, 1000).is_ok());
+    }
+
+    #[test]
+    fn paid_addon_needs_active_matching_license() {
+        let now = 1000u64;
+        let mut config = LicenseConfig::default();
+        assert!(allows(&config, "avalon", true, now).is_err());
+
+        config.token = "tok".into();
+        config.addon = "avalon".into();
+        config.valid_until = 2000;
+        assert!(allows(&config, "avalon", true, now).is_ok());
+
+        // Истёкший срок.
+        config.valid_until = 500;
+        assert!(allows(&config, "avalon", true, now).is_err());
+
+        // Ключ от другого аддона.
+        config.valid_until = 2000;
+        config.addon = "zapret".into();
+        assert!(allows(&config, "avalon", true, now).is_err());
+    }
+
+    #[test]
+    fn license_config_roundtrips() {
+        let dir = temp_dir("cfg");
+        let config = LicenseConfig {
+            key: "ABCD-EFGH-JKLM-NPQR".into(),
+            token: "secret-token".into(),
+            addon: "avalon".into(),
+            valid_until: 42,
+            ..LicenseConfig::default()
+        };
+        write_license_config(&dir, &config).expect("write");
+        let loaded = read_license_config(&dir);
+        assert_eq!(loaded.key, config.key);
+        assert_eq!(loaded.token, config.token);
+        assert_eq!(loaded.addon, config.addon);
+        assert_eq!(loaded.valid_until, 42);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn status_is_inactive_after_valid_until() {
+        let config = LicenseConfig {
+            token: "tok".into(),
+            valid_until: 100,
+            ..LicenseConfig::default()
+        };
+        let status = status_from(&config, 200);
+        assert!(!status.active);
+        assert!(status.configured);
+    }
+
+    #[test]
+    fn server_errors_are_translated() {
+        assert_eq!(
+            server_error_text("unknown_key", 404, None),
+            "Ключ не найден. Проверьте написание."
+        );
+        assert_eq!(server_error_text("nope", 500, Some("boom")), "boom");
+        assert!(server_error_text("nope", 500, None).contains("500"));
+    }
+}

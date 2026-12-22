@@ -6,9 +6,11 @@
 //! и показывает интерфейс.
 
 mod addons;
+mod licenses;
 
 use addons::AddonManager;
 pub use addons::{cli_addon_install, cli_addon_list, cli_addon_uninstall};
+pub use licenses::{cli_license_activate, cli_license_check, cli_license_status};
 use std::process::Command;
 use std::sync::Arc;
 use tauri::menu::{Menu, MenuItem};
@@ -109,9 +111,16 @@ pub fn run() {
             if let Err(err) = addons::migrate_legacy_config(&data_dir) {
                 addons::hub_log(&format!("перенос старого config.json не удался: {err}"));
             }
-            let manager = Arc::new(AddonManager::new(data_dir));
+            let manager = Arc::new(AddonManager::new(data_dir.clone()));
             app.manage(Arc::clone(&manager));
             manager.start_all_enabled(app.handle());
+
+            let license_dir = data_dir.clone();
+            tauri::async_runtime::spawn(async move {
+                if let Err(err) = licenses::startup_check(&license_dir).await {
+                    addons::hub_log(&format!("проверка лицензии: {err}"));
+                }
+            });
 
             let args: Vec<String> = std::env::args().collect();
             if args.contains(&"--minimized".to_string()) {
@@ -168,6 +177,10 @@ pub fn run() {
             install_app_update,
             addons::get_hub_config,
             addons::set_auto_check_updates,
+            licenses::get_license_status,
+            licenses::activate_license,
+            licenses::check_license,
+            licenses::clear_license,
             addons::get_addons_dir,
             addons::list_addons,
             addons::install_addon,

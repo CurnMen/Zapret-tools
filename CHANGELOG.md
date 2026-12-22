@@ -16,6 +16,7 @@
 - Консоль управления аддонами: `zapret-tools.exe addon-install <zip|папка>`, `addon-list`, `addon-uninstall <id>`; прежний `cli` остался у бэкенда аддона Zapret (`zapret-addon.exe cli ...`).
 - Сборка пакетов аддонов: `python scripts/package-addons.py` → `dist/addons/*.zip`; `release.yml` прикладывает пакеты к релизу, `redeploy.ps1` ставит их после обновления хаба.
 - Исправлены вкладки аддона Zapret: окно Blockcheck было вне `#workspace-zapret` и терялось при загрузке интерфейса, из-за чего `panel.js` падал и вкладки «Импорт», «Версии», «Корзина», «Тесты» и другие не переключались. Окно Blockcheck перенесено внутрь `#workspace-zapret`.
+- Вкладка «Инструменты» теперь узнаёт запущенные инструменты по имени exe из папки сборки, даже если процесс запущен из другой папки (например, `TgWsProxy_windows.exe` из загрузок); «Остановить» завершает все процессы инструмента. Для TgWsProxy добавлено окно «Настройки»: host, port, secret (с генерацией), cfproxy, h2, Cloudflare Worker и свои домены, no_secure, autostart, check_updates; запись в `%APPDATA%\TgWsProxy\config.json` с сохранением остальных полей и перезапуск запущенного прокси из его папки.
 
 ## 1.0.0 — 21.11.2026
 

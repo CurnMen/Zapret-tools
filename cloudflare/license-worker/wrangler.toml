@@ -6,12 +6,11 @@ compatibility_date = "2026-12-01"
 [[d1_databases]]
 binding = "DB"
 database_name = "zapret-license"
-database_id = "REPLACE_WITH_D1_DATABASE_ID"
+database_id = "f51c7ad2-6448-4db7-bdea-6b6a2ffe52e3"
 
 [[kv_namespaces]]
 binding = "TOKENS"
-id = "REPLACE_WITH_KV_NAMESPACE_ID"
+id = "c8ca448402974f8489e6ad37ad75c410"
 
-[[r2_buckets]]
-binding = "ADDONS"
-bucket_name = "zapret-addons"
+# Пакеты платных аддонов лежат в этом же KV частями по 20 МБ
+# (см. scripts/upload-package.mjs): R2 требует привязать карту.

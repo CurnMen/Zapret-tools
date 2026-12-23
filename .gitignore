@@ -25,3 +25,7 @@ files/
 src-tauri/keys/
 dist/
 /target/
+
+# Локальный секрет администратора сервера лицензий
+cloudflare/license-worker/.admin-token
+cloudflare/license-worker/.dev.vars

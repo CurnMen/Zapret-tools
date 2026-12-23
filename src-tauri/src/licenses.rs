@@ -13,8 +13,8 @@ use std::process::Command;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Manager};
 
-/// Адрес сервера лицензий. Замените на свой после деплоя Worker.
-pub const DEFAULT_LICENSE_API: &str = "https://zapret-license.example.workers.dev";
+/// Адрес сервера лицензий (Cloudflare Worker, папка `cloudflare/license-worker`).
+pub const DEFAULT_LICENSE_API: &str = "https://zapret-license.degor300807.workers.dev";
 /// Льготный период работы без связи с сервером после удачной проверки.
 pub const OFFLINE_GRACE_SECONDS: u64 = 3 * 24 * 60 * 60;
 const REQUEST_TIMEOUT_SECS: u64 = 15;

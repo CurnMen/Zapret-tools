@@ -186,7 +186,7 @@ Get-Content domains.txt | & $exe cli set domains.txt --from -   # сохрани
 ## Лицензии платных аддонов
 
 Хаб поддерживает платные аддоны с привязкой к компьютеру. Сервер лицензий —
-Cloudflare Workers (D1 + KV + R2), исходники и инструкция по деплою в
+Cloudflare Workers (D1 + KV), исходники и инструкция по деплою в
 `cloudflare/license-worker/README.md`.
 
 Коротко:

@@ -1,7 +1,8 @@
 # Сервер лицензий Zapret Tools (Cloudflare Workers)
 
 Сервер выдаёт ключи, привязывает их к компьютеру и отдаёт zip-пакеты
-платных аддонов. Использует Workers, D1, KV и R2.
+платных аддонов. Использует Workers, D1 и KV (R2 не нужен — он требует
+привязать карту).
 
 ## 1. Подготовка
 
@@ -15,7 +16,6 @@ wrangler login
 ```bash
 wrangler d1 create zapret-license
 wrangler kv namespace create TOKENS
-wrangler r2 bucket create zapret-addons
 ```
 
 Вставьте выданные идентификаторы в `wrangler.toml`:
@@ -43,15 +43,19 @@ wrangler deploy
 
 В консоли будет адрес вида `https://zapret-license.<поддомен>.workers.dev`.
 
-## 6. Загрузка пакетов платных аддонов в R2
+## 6. Загрузка пакетов платных аддонов
 
 Платные аддоны живут в закрытом репозитории `CurnMen/Zapret-tools-Avalon`.
 Соберите пакет там командой `python scripts/package-addons.py` и загрузите zip
-в R2 под путём `addons/<id>/<id>-addon.zip`:
+скриптом (он режет пакет на части по 20 МБ и кладёт их в KV `TOKENS`):
 
 ```bash
-wrangler r2 object put zapret-addons/addons/avalon/avalon-addon.zip --file dist/addons/avalon-addon-1.0.0.zip --remote
+cd cloudflare/license-worker
+node scripts/upload-package.mjs ../../../../<путь>/dist/addons/avalon-addon-1.0.0.zip avalon
 ```
+
+Имя файла на сервере по умолчанию — `avalon-addon.zip` (то, что просит хаб).
+Можно задать своё третьим аргументом.
 
 ## 7. Создание ключа
 

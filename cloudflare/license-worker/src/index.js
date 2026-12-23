@@ -1,10 +1,10 @@
 // Сервер лицензий Zapret Tools: выдача токена по ключу, привязка к
-// компьютеру и выдача zip-пакетов платных аддонов из R2.
+// компьютеру и выдача zip-пакетов платных аддонов из KV.
 //
 // Привязки к Cloudflare:
 //   DB      — D1 (таблицы licenses и devices, см. schema.sql);
-//   TOKENS  — KV (сессии «токен → лицензия и устройство»);
-//   ADDONS  — R2 (пакеты: addons/<addon>/<файл>.zip).
+//   TOKENS  — KV (сессии «токен → лицензия и устройство» и пакеты аддонов:
+//             addon:<addon>:<файл>:meta + части addon:<addon>:<файл>:chunk:<i>).
 // Секрет ADMIN_TOKEN задаётся командой `wrangler secret put ADMIN_TOKEN`.
 
 const TOKEN_TTL_DAYS = 7;
@@ -212,6 +212,57 @@ export function isValidPackageFile(value) {
   return typeof value === 'string' && /^[a-z0-9][a-z0-9._-]{0,80}\.zip$/i.test(value) && !value.includes('..');
 }
 
+// Пакеты лежат в KV частями (значение KV — не больше 25 МБ), поэтому
+// отдаём их потоком: части читаются по очереди по мере отправки.
+function packageStream(env, base, chunks) {
+  let next = 0;
+  let reader = null;
+  return new ReadableStream({
+    async pull(controller) {
+      for (;;) {
+        if (!reader) {
+          if (next >= chunks) {
+            controller.close();
+            return;
+          }
+          const stream = await env.TOKENS.get(`${base}:chunk:${next}`, 'stream');
+          next += 1;
+          if (!stream) {
+            controller.error(new Error('Часть пакета не найдена'));
+            return;
+          }
+          reader = stream.getReader();
+        }
+        const { done, value } = await reader.read();
+        if (done) {
+          reader = null;
+          continue;
+        }
+        controller.enqueue(value);
+        return;
+      }
+    },
+    async cancel(reason) {
+      if (reader) await reader.cancel(reason).catch(() => {});
+    },
+  });
+}
+
+async function readPackage(env, addon, file) {
+  const base = `addon:${addon}:${file}`;
+  const meta = await env.TOKENS.get(`${base}:meta`, 'json');
+  if (!meta || !Number.isInteger(meta.chunks) || meta.chunks < 1 || meta.chunks > 1000) {
+    return null;
+  }
+  const headers = {
+    'content-type': 'application/zip',
+    'content-disposition': `attachment; filename="${file}"`,
+    'cache-control': 'no-store',
+  };
+  if (Number.isInteger(meta.size) && meta.size > 0) headers['content-length'] = String(meta.size);
+  return new Response(packageStream(env, base, meta.chunks), { status: 200, headers });
+}
+
 async function handleDownload(request, env) {
   const body = await readJson(request);
   if (!body) return fail('bad_request', 400);
@@ -224,17 +275,10 @@ async function handleDownload(request, env) {
   if (auth.response) return auth.response;
   if (auth.lic.addon && auth.lic.addon !== addon) return fail('not_allowed', 403);
 
-  const object = await env.ADDONS.get(`addons/${addon}/${file}`);
-  if (!object) return fail('not_found', 404, 'Пакет не найден');
+  const response = await readPackage(env, addon, file);
+  if (!response) return fail('not_found', 404, 'Пакет не найден');
   await touchDevice(env, auth.row, auth.device, nowSec());
-  return new Response(object.body, {
-    status: 200,
-    headers: {
-      'content-type': 'application/zip',
-      'content-disposition': `attachment; filename="${file}"`,
-      'cache-control': 'no-store',
-    },
-  });
+  return response;
 }
 
 async function handleAdminKeys(request, env) {

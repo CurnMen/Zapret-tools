@@ -1,5 +1,5 @@
 // Локальные тесты обработчика без Cloudflare: D1 заменён на node:sqlite,
-// KV и R2 — на Map. Запуск: node --test cloudflare/license-worker/test/worker.test.mjs
+// KV — на Map. Запуск: node --test cloudflare/license-worker/test/worker.test.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -39,30 +39,33 @@ function makeEnv() {
   const db = new DatabaseSync(':memory:');
   db.exec(SCHEMA);
   const kv = new Map();
-  const r2 = new Map();
   return {
     DB: makeD1(db),
     TOKENS: {
       async get(key, type) {
         if (!kv.has(key)) return null;
         const raw = kv.get(key);
-        return type === 'json' ? JSON.parse(raw) : raw;
+        if (type === 'json') return JSON.parse(raw);
+        if (type === 'stream') return new Blob([raw]).stream();
+        return raw;
       },
       async put(key, value) {
         kv.set(key, value);
       },
     },
-    ADDONS: {
-      async get(key) {
-        if (!r2.has(key)) return null;
-        const data = r2.get(key);
-        return { body: new Blob([data]).stream() };
-      },
-    },
     ADMIN_TOKEN,
     kv,
-    r2,
   };
+}
+
+// Кладёт пакет в KV так же, как scripts/upload-package.mjs.
+function putPackage(env, addon, file, text, chunkSize = 3) {
+  const bytes = new TextEncoder().encode(text);
+  const base = `addon:${addon}:${file}`;
+  const chunks = [];
+  for (let i = 0; i < bytes.length; i += chunkSize) chunks.push(bytes.slice(i, i + chunkSize));
+  env.kv.set(`${base}:meta`, JSON.stringify({ size: bytes.length, chunks: chunks.length, chunk_size: chunkSize }));
+  chunks.forEach((chunk, i) => env.kv.set(`${base}:chunk:${i}`, chunk));
 }
 
 async function call(env, path, body, token) {
@@ -156,7 +159,7 @@ test('download returns the package only for an allowed device and addon', async 
   const created = await call(env, '/admin/keys', { addon: 'avalon', max_devices: 1, count: 1 }, ADMIN_TOKEN);
   const key = created.data.keys[0];
   const activated = await call(env, '/activate', { key, device: DEVICE_A });
-  env.r2.set('addons/avalon/avalon-addon.zip', 'PK-zip-bytes');
+  putPackage(env, 'avalon', 'avalon-addon.zip', 'PK-zip-bytes');
 
   const ok = await call(env, '/download', { token: activated.data.token, device: DEVICE_A, addon: 'avalon' }, ADMIN_TOKEN);
   assert.equal(ok.status, 200);

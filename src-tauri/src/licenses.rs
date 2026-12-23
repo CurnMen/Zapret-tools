@@ -119,11 +119,26 @@ pub fn allows(config: &LicenseConfig, addon: &str, paid: bool, now: u64) -> Resu
     Ok(())
 }
 
+/// Ключ для показа в интерфейсе и консоли: видны только последние 4 символа.
+pub fn mask_key(key: &str) -> String {
+    let key = key.trim();
+    if key.is_empty() {
+        return String::new();
+    }
+    let chars: Vec<char> = key.chars().collect();
+    if chars.len() >= 4 {
+        let tail: String = chars[chars.len() - 4..].iter().collect();
+        format!("••••-••••-••••-{tail}")
+    } else {
+        "••••-••••-••••-••••".to_string()
+    }
+}
+
 pub fn status_from(config: &LicenseConfig, now: u64) -> LicenseStatus {
     LicenseStatus {
         configured: !config.token.trim().is_empty(),
         api_url: api_url(config),
-        key: config.key.clone(),
+        key: mask_key(&config.key),
         addon: config.addon.clone(),
         active: is_active(config, now),
         expires_at: config.expires_at,
@@ -645,6 +660,23 @@ mod tests {
         };
         let status = status_from(&config, 200);
         assert!(!status.active);
+        assert!(status.configured);
+    }
+
+    #[test]
+    fn status_masks_license_key() {
+        let config = LicenseConfig {
+            key: "ABCD-EFGH-JKLM-NPQR".into(),
+            token: "tok".into(),
+            addon: "avalon".into(),
+            expires_at: 0,
+            valid_until: 100,
+            ..LicenseConfig::default()
+        };
+        let status = status_from(&config, 50);
+        assert_eq!(status.key, "••••-••••-••••-NPQR");
+        assert!(!status.key.contains("EFGH"));
+        assert!(status.active);
         assert!(status.configured);
     }
 

@@ -358,7 +358,14 @@
       statusEl.textContent = 'Не активирована';
     }
     const input = $id('licenseKeyInput');
-    if (input && document.activeElement !== input) input.value = licenseStatus.key || '';
+    if (input) {
+      // Полный ключ не показываем: сервер отдаёт его замаскированным
+      // (••••-••••-••••-XXXX), а поле служит для ввода нового ключа.
+      input.placeholder = licenseStatus.configured
+        ? ('Ключ скрыт: ' + (licenseStatus.key || '••••-••••-••••-••••'))
+        : 'XXXX-XXXX-XXXX-XXXX';
+      if (document.activeElement !== input) input.value = '';
+    }
     const checkBtn = $id('licenseCheckBtn');
     if (checkBtn) checkBtn.hidden = !licenseStatus.configured;
     const downloadBtn = $id('licenseDownloadBtn');

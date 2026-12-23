@@ -12,12 +12,14 @@
 Пуш без них ломает CI на GitHub: шаг Format падает, и тесты даже не запускаются.
 Если `cargo fmt --check` показал расхождение — `cargo fmt`, потом повторить проверки.
 
-Проект: **Zapret Tools** — Windows-хаб с аддонами (v2.0.0). Аддоны `zapret` (управление
-сборкой обхода блокировок Zapret от Flowseal), `switcher` (свитчер раскладки) и
-`avalon` (Avalon Atlas — поиск карт и OCR) распространяются отдельными zip-пакетами
-и устанавливаются в хаб. Rust workspace +
-Tauri 2 только у хаба, бэкенды аддонов — отдельные exe на общем shim; фронтенд —
-HTML/CSS/JS без фреймворков, сборщика и npm-зависимостей. Подробности — раздел 2.1.
+Проект: **Zapret Tools** — Windows-хаб с аддонами (v2.0.0). Исходники аддонов вынесены
+в отдельные репозитории: `CurnMen/Zapret-tools-Zapret` (открытый, аддон Zapret),
+`CurnMen/Zapret-tools-Switcher` (открытый, свитчер раскладки) и
+`CurnMen/Zapret-tools-Avalon` (закрытый, платный Avalon Atlas — поиск карт и OCR).
+В этом репозитории — хаб и сервер лицензий. Аддоны распространяются отдельными
+zip-пакетами и устанавливаются в хаб; платный аддон хаб скачивает с сервера лицензий.
+Rust workspace + Tauri 2 у хаба, бэкенды аддонов — отдельные exe на общем shim;
+фронтенд — HTML/CSS/JS без фреймворков, сборщика и npm-зависимостей. Подробности — раздел 2.1.
 
 Репозиторий: https://github.com/CurnMen/Zapret-tools
 
@@ -28,18 +30,18 @@ HTML/CSS/JS без фреймворков, сборщика и npm-зависи�
 | Задача | Команда | Ожидаемо |
 |---|---|---|
 | Проверка типов | `cargo check --workspace` | exit 0, без предупреждений |
-| Тесты | `cargo test --workspace --lib` | `106` тестов: 19 avalon + 33 свитчер + 48 zapret + 6 хаб |
-| Упаковка аддонов | `python scripts/package-addons.py` | zip-пакеты в `dist/addons/` |
+| Тесты | `cargo test --workspace --lib` | `13` тестов хаба (тесты аддонов — в их репозиториях) |
+| Упаковка аддонов | `python scripts/package-addons.py` в репозитории нужного аддона | zip-пакет в `dist/addons/` этого репозитория |
 | Dev-запуск | `npm run tauri dev` | окно + консоль (в debug-сборке `eprintln!` виден в терминале) |
 | Релиз + инсталлятор | `npm run tauri build` | `Finished release` + NSIS (нужен ключ подписи, см. ниже) |
 | Пересборка установленной копии | `npm run redeploy` | сборка с ключом, тихая установка поверх прежней + запуск |
 | Лог свитчера | `%TEMP%\zapret-tools-switcher.log` | пишется всегда, в том числе в релизе; при 2 МБ уезжает в `.log.1` |
 | Консоль для агентов | `zapret-tools.exe cli status` | JSON: версия, конфиг, версии, запущенный winws; `cli help` — все команды |
-| Проверка фронтенда | `node --check src/hub-api.js src/hub.js addons/*/ui/panel.js` (по одному файлу) | JS синтаксически валиден (сборщика нет) |
+| Проверка фронтенда | `node --check src/hub-api.js src/hub.js` (по одному файлу) | JS синтаксически валиден (сборщика нет) |
 
-Артефакты (корневой `target/` workspace): `target/release/zapret-tools.exe`,
-`target/release/bundle/nsis/Zapret Tools_2.0.0_x64-setup.exe`, пакеты аддонов
-`dist/addons/zapret-addon-1.0.0.zip`, `dist/addons/switcher-addon-1.0.0.zip` и `dist/addons/avalon-addon-1.0.0.zip`.
+Артефакты хаба (корневой `target/` workspace): `target/release/zapret-tools.exe` и
+`target/release/bundle/nsis/Zapret Tools_2.0.0_x64-setup.exe`. Пакеты аддонов
+собираются в их собственных репозиториях.
 
 **Перед релизной сборкой обязательно остановить запущенный `zapret-tools.exe`** — иначе
 линковщик не перезапишет `.exe` («отказано в доступе»). Приложение живёт в трее, поэтому
@@ -65,13 +67,12 @@ HTML/CSS/JS без фреймворков, сборщика и npm-зависи�
 
 ## 2. Карта кода
 
-> **v2.0.0.** Модули, описанные ниже как `src-tauri/src/*`, теперь живут в аддонах:
-> zapret-часть (`lib.rs`, `versions.rs`, `hosts.rs`, `network.rs`, `blockcheck.rs`,
-> `logs.rs`, `win_cmd.rs`, `cli.rs`) — в `addons/zapret/src/`; свитчер (`switcher.rs`,
-> `clipboard.rs`, `logs.rs`) — в `addons/switcher/src/`. Старый `lib.rs` хаба заменён
-> на `src-tauri/src/lib.rs` (трей, обновления, протокол `addon`) и
-> `src-tauri/src/addons.rs`; фронтенд — `src/hub-api.js` + `src/hub.js`, панели —
-> `addons/*/ui/panel.js`. Общая архитектура — раздел 2.1.
+> **v2.0.0.** Этот репозиторий — хаб и сервер лицензий. Старый общий `lib.rs` заменён
+> на `src-tauri/src/lib.rs` (трей, обновления, протокол `addon`),
+> `src-tauri/src/addons.rs` и `src-tauri/src/licenses.rs`; фронтенд — `src/hub-api.js`
+> + `src/hub.js`; сервер — `cloudflare/license-worker/`. Исходники аддонов (zapret,
+> switcher, avalon) вынесены в отдельные репозитории, см. шапку; описание модулей
+> ниже относится к ним. Общая архитектура — раздел 2.1.
 
 ### `src-tauri/src/lib.rs` (~2630 строк) — конфиг, общие помощники, тесты Zapret, инструменты, `run()`
 
@@ -579,3 +580,5 @@ HTML и CSS в `index.html`, скрипт — отдельный `app.js` (`<scr
 | 2026-12-22 | 2.0.0 | Лицензии платных аддонов: сервер Cloudflare Workers (D1/KV/R2), хаб (ввод/активация/проверка ключа, блокировка платных аддонов), манифест `paid`, CLI `license-status/activate/check`, документация `cloudflare/license-worker/README.md` | `src-tauri/src/licenses.rs`, `src-tauri/src/addons.rs`, `src/hub.js`, `src/index.html`, `cloudflare/license-worker/*` | `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace --lib`, `node --check`, `node --test cloudflare/license-worker/test/worker.test.mjs` |
 | 2026-12-22 | 2.0.0 | Лицензии платных аддонов: исправлено состояние при установке/включении платного аддона без лицензии (ставится выключенным, при отказе включения конфиг не меняется, UI обновляет список и не пишет «не удалось установить»); бесплатные аддоны стартуют сразу, платные — после `startup_check`; при неудачной проверке/активации/удалении ключа запущенные платные аддоны без лицензии останавливаются; перевод `device_not_found`; убраны отладочные `console.log` из тестов Worker; `hub.js` возвращены LF и ровные отступы; тест `paid_addon_installs_disabled_without_license` | `src-tauri/src/addons.rs`, `src-tauri/src/lib.rs`, `src-tauri/src/licenses.rs`, `src/hub.js`, `cloudflare/license-worker/test/worker.test.mjs`, `CHANGELOG.md`, `AGENTS.md` | `node --check`, `node --test cloudflare/license-worker/test/worker.test.mjs` (5), `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace --lib` (12 в хабе) |
 | 2026-12-22 | 2.0.0 | Лицензии: `addon-install` из CLI теперь ставит через `AddonManager::install`, поэтому платный аддон без подходящей лицензии ставится выключенным (раньше CLI включал его в обход проверки). Проверено end-to-end с локальным Worker и платным пакетом `switcher`: без лицензии/с ключом от другого аддона `enabled=false`, с подходящим ключом `enabled=true` | `src-tauri/src/addons.rs`, `CHANGELOG.md`, `AGENTS.md` | `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace --lib` |
+
+| 2026-12-23 | 2.0.0 | Платный аддон: хаб скачивает пакет с сервера лицензий по токену и отпечатку устройства (`/download`) и ставит существующим установщиком; кнопка «Скачать <id>» в блоке лицензии; платный аддон без лицензии ставится выключенным без ошибки установки. Исходники аддонов вынесены в отдельные репозитории: Avalon — закрытый `Zapret-tools-Avalon` (`paid: true`), Zapret и Switcher — открытые `Zapret-tools-Zapret` / `Zapret-tools-Switcher`; из публичного хаба `addons/` удалён, workspace/CI/release/redeploy обновлены | `src-tauri/src/licenses.rs`, `src-tauri/src/addons.rs`, `src-tauri/src/lib.rs`, `src/hub.js`, `src/index.html`, `Cargo.toml`, `.github/workflows/*`, `scripts/redeploy.ps1`, `README.md`, `cloudflare/license-worker/README.md`, `CHANGELOG.md` | `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace --lib` (13), `node --check`, `node --test cloudflare/license-worker/test/worker.test.mjs` (5) |

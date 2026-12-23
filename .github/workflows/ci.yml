@@ -34,13 +34,10 @@ jobs:
       - name: Tests
         run: cargo test --workspace --lib
 
-      - name: Release build (hub + addons)
-        run: cargo build --release -p zapret-tools -p zapret-addon -p switcher-addon -p avalon-addon
+      - name: Release build (hub)
+        run: cargo build --release -p zapret-tools
 
       - name: Frontend syntax
         run: |
           node --check src/hub-api.js
           node --check src/hub.js
-          node --check addons/zapret/ui/panel.js
-          node --check addons/switcher/ui/panel.js
-          node --check addons/avalon/ui/panel.js

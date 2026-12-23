@@ -2,9 +2,4 @@
 resolver = "2"
 members = [
     "src-tauri",
-    "addons/addon-macros",
-    "addons/addon-shim",
-    "addons/zapret",
-    "addons/switcher",
-    "addons/avalon",
 ]

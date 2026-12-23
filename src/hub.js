@@ -361,6 +361,12 @@
     if (input && document.activeElement !== input) input.value = licenseStatus.key || '';
     const checkBtn = $id('licenseCheckBtn');
     if (checkBtn) checkBtn.hidden = !licenseStatus.configured;
+    const downloadBtn = $id('licenseDownloadBtn');
+    if (downloadBtn) {
+      const canDownload = !!(licenseStatus.active && licenseStatus.addon);
+      downloadBtn.hidden = !canDownload;
+      if (canDownload) downloadBtn.textContent = 'Скачать ' + licenseStatus.addon;
+    }
     const clearBtn = $id('licenseClearBtn');
     if (clearBtn) clearBtn.hidden = !licenseStatus.configured && !licenseStatus.key;
     const hint = $id('licenseHint');
@@ -388,6 +394,9 @@
       renderLicense();
       showToast('Лицензия активирована.', 'success');
       await refreshAddons();
+      if (licenseStatus && licenseStatus.active && licenseStatus.addon) {
+        renderLicense();
+      }
     } catch (err) {
       showToast('Не удалось активировать ключ: ' + err, 'error', { timeout: 10000 });
       await refreshLicense();
@@ -404,6 +413,38 @@
     }
     await refreshLicense();
     if (manual) showToast(licenseStatus && licenseStatus.active ? 'Лицензия действительна.' : 'Лицензия не активна.', licenseStatus && licenseStatus.active ? 'success' : 'info');
+  }
+
+  async function downloadPaidAddon() {
+    const btn = $id('licenseDownloadBtn');
+    if (!licenseStatus || !licenseStatus.active || !licenseStatus.addon) {
+      showToast('Для скачивания платного аддона нужна активная лицензия.', 'info');
+      return;
+    }
+    const addonId = licenseStatus.addon;
+    if (btn) btn.disabled = true;
+    showToast('Скачиваю платный аддон…', 'info');
+    try {
+      const info = await tauriInvoke('download_paid_addon', { addon: addonId });
+      await refreshAddons();
+      if (info.enabled) {
+        showToast('Аддон «' + info.name + '» установлен.', 'success');
+        await openAddon(info.id);
+      } else {
+        showToast('Аддон «' + info.name + '» установлен. Для запуска нужна лицензия — активируйте ключ ниже.', 'info', { timeout: 10000 });
+        showManager();
+      }
+    } catch (err) {
+      const message = String(err);
+      if (/лиценз/i.test(message)) {
+        showToast(message, 'info', { timeout: 10000 });
+      } else {
+        showToast('Не удалось скачать аддон: ' + message, 'error', { timeout: 12000 });
+      }
+      await refreshLicense();
+    } finally {
+      if (btn) btn.disabled = false;
+    }
   }
 
   async function clearLicense() {
@@ -531,8 +572,11 @@
       if (info.enabled) {
         showToast('Аддон «' + info.name + '» установлен.', 'success');
         await openAddon(info.id);
-      } else {
+      } else if (info.paid) {
         showToast('Аддон «' + info.name + '» установлен. Для запуска нужна лицензия — активируйте ключ ниже.', 'info', { timeout: 10000 });
+        showManager();
+      } else {
+        showToast('Аддон «' + info.name + '» установлен выключенным.', 'info');
         showManager();
       }
     } catch (err) {
@@ -612,6 +656,8 @@
     if (licenseCheckBtn) licenseCheckBtn.onclick = () => checkLicense(true);
     const licenseClearBtn = $id('licenseClearBtn');
     if (licenseClearBtn) licenseClearBtn.onclick = clearLicense;
+    const licenseDownloadBtn = $id('licenseDownloadBtn');
+    if (licenseDownloadBtn) licenseDownloadBtn.onclick = downloadPaidAddon;
     const licenseKeyInput = $id('licenseKeyInput');
     if (licenseKeyInput) licenseKeyInput.addEventListener('keydown', (e) => {
       if (e.key === 'Enter') { e.preventDefault(); activateLicense(); }

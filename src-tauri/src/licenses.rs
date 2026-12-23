@@ -18,6 +18,8 @@ pub const DEFAULT_LICENSE_API: &str = "https://zapret-license.example.workers.de
 /// Льготный период работы без связи с сервером после удачной проверки.
 pub const OFFLINE_GRACE_SECONDS: u64 = 3 * 24 * 60 * 60;
 const REQUEST_TIMEOUT_SECS: u64 = 15;
+const DOWNLOAD_TIMEOUT_SECS: u64 = 300;
+const MAX_PACKAGE_BYTES: usize = 200 * 1024 * 1024;
 const LICENSE_FILE: &str = "licenses.json";
 
 #[derive(Debug, Serialize, Deserialize, Clone, Default)]
@@ -222,8 +224,12 @@ async fn device_identity_async() -> Result<DeviceIdentity, String> {
 }
 
 fn http_client() -> Result<reqwest::Client, String> {
+    http_client_with_timeout(REQUEST_TIMEOUT_SECS)
+}
+
+fn http_client_with_timeout(secs: u64) -> Result<reqwest::Client, String> {
     reqwest::Client::builder()
-        .timeout(Duration::from_secs(REQUEST_TIMEOUT_SECS))
+        .timeout(Duration::from_secs(secs))
         .pool_max_idle_per_host(0)
         .build()
         .map_err(|e| format!("Не удалось создать HTTP-клиент: {e}"))
@@ -387,6 +393,86 @@ async fn check_config(data_dir: &Path) -> Result<(), String> {
     config.last_error = text.clone();
     let _ = write_license_config(data_dir, &config);
     Err(text)
+}
+
+fn is_valid_addon_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 40
+        && id
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_')
+}
+
+/// Скачивает zip-пакет платного аддона с сервера лицензий по токену и
+/// отпечатку устройства. Возвращает путь к временному файлу пакета.
+pub async fn download_package(data_dir: &Path, addon: &str) -> Result<PathBuf, String> {
+    let addon = addon.trim();
+    if !is_valid_addon_id(addon) {
+        return Err("Недопустимый id аддона".into());
+    }
+    let config = read_license_config(data_dir);
+    let now = now_unix();
+    allows(&config, addon, true, now)?;
+    let api = api_url(&config);
+    let device = device_identity_async().await?;
+    let client = http_client_with_timeout(DOWNLOAD_TIMEOUT_SECS)?;
+    let url = format!("{}/download", api.trim_end_matches('/'));
+    let response = client
+        .post(&url)
+        .bearer_auth(config.token.trim())
+        .json(&json!({ "addon": addon, "device": device }))
+        .send()
+        .await
+        .map_err(|e| format!("Сервер лицензий недоступен: {e}"))?;
+    let code = response.status().as_u16();
+    if !(200..300).contains(&code) {
+        let text = response.text().await.unwrap_or_default();
+        let body: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
+        let error_code = body.get("error").and_then(Value::as_str).unwrap_or("");
+        let text = server_error_text(
+            error_code,
+            code,
+            body.get("message").and_then(Value::as_str),
+        );
+        // Отказ по токену, устройству или сроку: лицензия больше не действует.
+        if matches!(
+            error_code,
+            "unknown_token"
+                | "device_not_found"
+                | "wrong_device"
+                | "license_expired"
+                | "key_revoked"
+                | "key_expired"
+                | "license_not_found"
+        ) {
+            let mut broken = config;
+            broken.valid_until = 0;
+            broken.checked_at = now;
+            broken.last_error = text.clone();
+            let _ = write_license_config(data_dir, &broken);
+        }
+        return Err(text);
+    }
+    let bytes = response
+        .bytes()
+        .await
+        .map_err(|e| format!("Не удалось скачать пакет аддона: {e}"))?;
+    if bytes.is_empty() {
+        return Err("Сервер лицензий вернул пустой пакет".into());
+    }
+    if bytes.len() > MAX_PACKAGE_BYTES {
+        return Err("Пакет аддона больше 200 МБ".into());
+    }
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let path = std::env::temp_dir().join(format!(
+        "zapret-tools-{addon}-{}-{nanos}.zip",
+        std::process::id()
+    ));
+    std::fs::write(&path, &bytes).map_err(|e| format!("Не удалось сохранить пакет аддона: {e}"))?;
+    Ok(path)
 }
 
 pub async fn startup_check(data_dir: &Path) -> Result<(), String> {
@@ -560,6 +646,20 @@ mod tests {
         let status = status_from(&config, 200);
         assert!(!status.active);
         assert!(status.configured);
+    }
+
+    #[tokio::test]
+    async fn download_requires_active_license_and_valid_id() {
+        let dir = temp_dir("download");
+        let err = download_package(&dir, "../evil")
+            .await
+            .expect_err("bad id must fail");
+        assert!(err.contains("id"));
+        let err = download_package(&dir, "avalon")
+            .await
+            .expect_err("no license must fail");
+        assert!(err.contains("платный"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

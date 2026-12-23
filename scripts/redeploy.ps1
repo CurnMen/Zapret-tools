@@ -84,8 +84,6 @@ if (-not $SkipBuild) {
     try {
         & npm run tauri build
         if ($LASTEXITCODE -ne 0) { throw "tauri build failed with exit code $LASTEXITCODE" }
-        & python scripts/package-addons.py
-        if ($LASTEXITCODE -ne 0) { throw "package-addons failed with exit code $LASTEXITCODE" }
     } finally {
         Pop-Location
     }
@@ -102,17 +100,6 @@ Write-Host "Installing $($setup.FullName) -> $InstallDir"
 # /D= must be the last argument and is not quoted (NSIS rule).
 $proc = Start-Process -FilePath $setup.FullName -ArgumentList "/S /D=$InstallDir" -Wait -PassThru
 if ($proc.ExitCode -ne 0) { throw "Installer exited with code $($proc.ExitCode)" }
-
-# 3b. Install/update addon packages into %APPDATA%\com.zapret.tools\addons.
-$addonsDist = Join-Path $root 'dist\addons'
-$hubExeForCli = Get-AppExe $InstallDir
-if ($hubExeForCli -and (Test-Path $addonsDist)) {
-    Get-ChildItem -Path $addonsDist -Filter '*-addon-*.zip' -File | ForEach-Object {
-        Write-Host "Installing addon package $($_.Name)"
-        & $hubExeForCli.FullName addon-install $_.FullName | Out-Host
-        if ($LASTEXITCODE -ne 0) { throw "addon-install failed for $($_.Name)" }
-    }
-}
 
 # 4. Relaunch the installed copy.
 if (-not $NoLaunch) {

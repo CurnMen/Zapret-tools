@@ -191,6 +191,7 @@ pub fn run() {
             addons::get_addons_dir,
             addons::list_addons,
             addons::install_addon,
+            addons::download_paid_addon,
             addons::uninstall_addon,
             addons::set_addon_enabled,
             addons::restart_addon,

@@ -616,6 +616,16 @@ impl AddonManager {
         write_hub_config(&self.data_dir, &config)
     }
 
+    /// Устанавливает пакет и запускает аддон, если он включён. Платный аддон
+    /// без лицензии ставится выключенным: это не ошибка установки.
+    pub fn install_and_start(&self, app: &AppHandle, source: &Path) -> Result<AddonInfo, String> {
+        let manifest = self.install(source)?;
+        if self.info(&manifest.id)?.enabled {
+            self.start_addon(app, &manifest.id)?;
+        }
+        self.info(&manifest.id)
+    }
+
     pub fn install(&self, source: &Path) -> Result<AddonManifest, String> {
         // Id известен из manifest.json пакета: останавливаем старую версию до
         // замены файлов, иначе Windows не даст перезаписать работающий exe.
@@ -1029,20 +1039,29 @@ pub async fn install_addon(
 ) -> Result<AddonInfo, String> {
     let install_manager = Arc::clone(&manager);
     let source = PathBuf::from(path);
-    let manifest = tokio::task::spawn_blocking(move || install_manager.install(&source))
+    tokio::task::spawn_blocking(move || install_manager.install_and_start(&app, &source))
         .await
-        .map_err(|e| e.to_string())??;
-    let manager = Arc::clone(&manager);
-    tokio::task::spawn_blocking(move || {
-        // Платный аддон без лицензии установлен выключенным: это не ошибка
-        // установки, просто не запускаем его до активации ключа.
-        if manager.info(&manifest.id)?.enabled {
-            manager.start_addon(&app, &manifest.id)?;
-        }
-        manager.info(&manifest.id)
-    })
-    .await
-    .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())?
+}
+
+/// Скачивает платный аддон с сервера лицензий и ставит его существующим
+/// установщиком. Временный zip удаляется после установки.
+#[tauri::command]
+pub async fn download_paid_addon(
+    app: AppHandle,
+    manager: tauri::State<'_, Arc<AddonManager>>,
+    addon: String,
+) -> Result<AddonInfo, String> {
+    let data_dir = default_data_dir_from_app(&app);
+    let package = crate::licenses::download_package(&data_dir, &addon).await?;
+    let install_manager = Arc::clone(&manager);
+    let source = package.clone();
+    let result =
+        tokio::task::spawn_blocking(move || install_manager.install_and_start(&app, &source))
+            .await
+            .map_err(|e| e.to_string())?;
+    let _ = fs::remove_file(&package);
+    result
 }
 
 #[tauri::command]

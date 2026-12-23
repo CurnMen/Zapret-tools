@@ -45,8 +45,9 @@ wrangler deploy
 
 ## 6. Загрузка пакетов платных аддонов в R2
 
-Соберите аддоны: `python scripts/package-addons.py`.
-Затем загрузите zip в R2 под путём `addons/<id>/<id>-addon.zip`:
+Платные аддоны живут в закрытом репозитории `CurnMen/Zapret-tools-Avalon`.
+Соберите пакет там командой `python scripts/package-addons.py` и загрузите zip
+в R2 под путём `addons/<id>/<id>-addon.zip`:
 
 ```bash
 wrangler r2 object put zapret-addons/addons/avalon/avalon-addon.zip --file dist/addons/avalon-addon-1.0.0.zip --remote
@@ -85,9 +86,11 @@ curl -X POST https://zapret-license.<поддомен>.workers.dev/admin/reset-d
 
 1. В `src-tauri/src/licenses.rs` замените `DEFAULT_LICENSE_API` на адрес вашего Worker.
 2. Соберите и переустановите хаб: `npm run redeploy`.
-3. В манифесте платного аддона (`addons/<id>/manifest.json`) добавьте `"paid": true`.
+3. В манифесте платного аддона (`addons/<id>/manifest.json`) должно стоять `"paid": true`.
 4. Пользователь вводит ключ на вкладке «Аддоны» → «Активировать». Ключ привязывается
    к этому компьютеру.
+5. После активации кнопка «Скачать <id>» в блоке «Лицензия» запрашивает `/download`
+   с токеном и отпечатком устройства, а хаб ставит скачанный zip своим установщиком.
 
 ## 9. Локальная проверка
 

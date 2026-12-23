@@ -74,6 +74,38 @@ async fn install_app_update(app: tauri::AppHandle) -> Result<(), String> {
     app.restart();
 }
 
+/// Запуск/остановка службы `zapret` из трея.
+///
+/// Сначала пробуем `sc` без повышения прав (на новых службах с выданным
+/// правом остановки это работает тихо), а при отказе в доступе — через
+/// UAC, как в старом трее.
+fn tray_zapret_service(action: &str) {
+    let mut command = std::process::Command::new("sc");
+    hide_console(&mut command);
+    let code = match command.args([action, "zapret"]).output() {
+        Ok(output) => output.status.code().unwrap_or(-1),
+        Err(_) => -1,
+    };
+    // 0 — сделано; 1056/1062 — уже в нужном состоянии; 1060 — службы нет.
+    if code == 0 || code == 1056 || code == 1062 || code == 1060 {
+        return;
+    }
+    let sc_cmd = match action {
+        "start" => "sc start zapret",
+        "stop" => "sc stop zapret",
+        _ => return,
+    };
+    let ps_command = format!(
+        "Start-Process cmd -ArgumentList '/c {}' -Verb RunAs",
+        sc_cmd
+    );
+    let mut command = std::process::Command::new("powershell");
+    hide_console(&mut command);
+    let _ = command
+        .args(["-NoProfile", "-Command", &ps_command])
+        .spawn();
+}
+
 pub fn run() {
     let data_dir = addons::default_data_dir();
     let protocol_addons_dir = addons::addons_dir(&data_dir);
@@ -137,8 +169,12 @@ pub fn run() {
             }
 
             let show = MenuItem::with_id(app, "show", "Открыть", true, None::<&str>)?;
+            let zapret_start =
+                MenuItem::with_id(app, "zapret-start", "Запустить Zapret", true, None::<&str>)?;
+            let zapret_stop =
+                MenuItem::with_id(app, "zapret-stop", "Остановить Zapret", true, None::<&str>)?;
             let quit = MenuItem::with_id(app, "quit", "Выход", true, None::<&str>)?;
-            let menu = Menu::with_items(app, &[&show, &quit])?;
+            let menu = Menu::with_items(app, &[&show, &zapret_start, &zapret_stop, &quit])?;
 
             // Отсутствие иконки не должно обрывать setup: иначе пустое окно на старте.
             let tray_builder = match app.default_window_icon() {
@@ -158,6 +194,8 @@ pub fn run() {
                             let _ = window.set_focus();
                         }
                     }
+                    "zapret-start" => tray_zapret_service("start"),
+                    "zapret-stop" => tray_zapret_service("stop"),
                     "quit" => {
                         if let Some(manager) = app.try_state::<Arc<AddonManager>>() {
                             manager.stop_all();

@@ -311,6 +311,10 @@
                 <svg class="icon"><use href="#i-rotate"></use></svg>
                 Перезапустить
               </button>
+              <button class="btn btn-secondary btn-sm" type="button" data-addon-update="${escapeHtml(addon.id)}">
+                <svg class="icon"><use href="#i-download"></use></svg>
+                Обновить
+              </button>
               <button class="btn btn-danger btn-sm" type="button" data-addon-remove="${escapeHtml(addon.id)}">
                 <svg class="icon"><use href="#i-trash"></use></svg>
                 Удалить
@@ -624,6 +628,19 @@
     }
   }
 
+  async function updateAddon(id) {
+    const addon = addonById(id);
+    showToast('Обновление аддона «' + (addon ? addon.name : id) + '»...', 'info');
+    try {
+      const info = await tauriInvoke('update_addon', { id });
+      showToast('Аддон «' + info.name + '» обновлён до v' + info.version + '.', 'success');
+      await refreshAddons();
+      if (loaded.has(id)) reloadWithFlash('Аддон «' + info.name + '» обновлён.');
+    } catch (err) {
+      showToast('Не удалось обновить аддон: ' + err, 'error');
+    }
+  }
+
   async function removeAddon(id) {
     const addon = addonById(id);
     if (!addon) return;
@@ -707,6 +724,8 @@
     $id('addonList').addEventListener('click', (event) => {
       const restart = event.target.closest('[data-addon-restart]');
       if (restart) { restartAddon(restart.dataset.addonRestart); return; }
+      const update = event.target.closest('[data-addon-update]');
+      if (update) { updateAddon(update.dataset.addonUpdate); return; }
       const remove = event.target.closest('[data-addon-remove]');
       if (remove) removeAddon(remove.dataset.addonRemove);
     });

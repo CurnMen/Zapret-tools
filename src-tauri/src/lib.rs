@@ -233,6 +233,7 @@ pub fn run() {
             addons::uninstall_addon,
             addons::set_addon_enabled,
             addons::restart_addon,
+            addons::update_addon,
             addons::addon_call,
         ])
         .run(tauri::generate_context!())

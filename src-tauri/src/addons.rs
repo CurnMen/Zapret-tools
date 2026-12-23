@@ -1106,6 +1106,117 @@ pub async fn restart_addon(
     .map_err(|e| e.to_string())?
 }
 
+fn addon_repo(id: &str) -> Option<(&'static str, &'static str)> {
+    match id {
+        "zapret" => Some(("CurnMen", "Zapret-tools-Zapret")),
+        "switcher" => Some(("CurnMen", "Zapret-tools-Switcher")),
+        "avalon" => Some(("CurnMen", "Zapret-tools-Avalon")),
+        _ => None,
+    }
+}
+
+async fn download_latest_addon_zip(id: &str) -> Result<PathBuf, String> {
+    let (owner, repo) = addon_repo(id).ok_or_else(|| "Неизвестный аддон".to_string())?;
+    let client = reqwest::Client::builder()
+        .user_agent("zapret-tools-hub")
+        .timeout(Duration::from_secs(300))
+        .build()
+        .map_err(|e| e.to_string())?;
+    let api_url = format!("https://api.github.com/repos/{owner}/{repo}/releases/latest");
+    let response = client
+        .get(&api_url)
+        .send()
+        .await
+        .map_err(|e| format!("Сервер GitHub недоступен: {e}"))?;
+    if !response.status().is_success() {
+        return Err(format!(
+            "Не удалось получить релиз {repo}: HTTP {}",
+            response.status()
+        ));
+    }
+    let body: Value = response.json().await.map_err(|e| e.to_string())?;
+    let asset = body
+        .get("assets")
+        .and_then(Value::as_array)
+        .and_then(|assets| {
+            assets
+                .iter()
+                .find(|item| {
+                    item.get("name")
+                        .and_then(Value::as_str)
+                        .map(|name| name.ends_with(".zip") && name.contains(id))
+                        .unwrap_or(false)
+                })
+                .or_else(|| {
+                    assets.iter().find(|item| {
+                        item.get("name")
+                            .and_then(Value::as_str)
+                            .map(|name| name.ends_with(".zip"))
+                            .unwrap_or(false)
+                    })
+                })
+        })
+        .ok_or_else(|| format!("В релизе {repo} нет zip-пакета аддона"))?;
+    let download_url = asset
+        .get("browser_download_url")
+        .and_then(Value::as_str)
+        .ok_or("У релиза нет ссылки на пакет")?;
+    let bytes = client
+        .get(download_url)
+        .send()
+        .await
+        .map_err(|e| format!("Не удалось скачать пакет: {e}"))?
+        .bytes()
+        .await
+        .map_err(|e| format!("Не удалось прочитать пакет: {e}"))?;
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or_default();
+    let temp = std::env::temp_dir().join(format!("{id}-update-{stamp}.zip"));
+    fs::write(&temp, &bytes).map_err(|e| e.to_string())?;
+    Ok(temp)
+}
+
+/// Обновляет аддон: скачивает актуальный пакет (из GitHub Releases для
+/// бесплатных или с сервера лицензий для платных) и ставит его существующим
+/// установщиком.
+#[tauri::command]
+pub async fn update_addon(
+    app: AppHandle,
+    manager: tauri::State<'_, Arc<AddonManager>>,
+    id: String,
+) -> Result<AddonInfo, String> {
+    if !is_valid_addon_id(&id) {
+        return Err("Недопустимый id аддона".into());
+    }
+    let data_dir = default_data_dir_from_app(&app);
+    let manifest_path = addons_dir(&data_dir).join(&id).join("manifest.json");
+    let paid = read_manifest(&manifest_path)
+        .map(|m| m.paid)
+        .unwrap_or(false);
+    let was_enabled = manager.info(&id).map(|i| i.enabled).unwrap_or(false);
+    let package = if paid {
+        crate::licenses::download_package(&data_dir, &id).await?
+    } else {
+        download_latest_addon_zip(&id).await?
+    };
+    let install_manager = Arc::clone(&manager);
+    let source = package.clone();
+    let app_for_install = app.clone();
+    let result = tokio::task::spawn_blocking(move || {
+        install_manager.install_and_start(&app_for_install, &source)
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+    let _ = fs::remove_file(&package);
+    if result.is_ok() && !was_enabled {
+        let _ = manager.set_enabled(&app, &id, false);
+    }
+    result?;
+    manager.info(&id)
+}
+
 #[tauri::command]
 pub async fn addon_call(
     app: AppHandle,

@@ -70,8 +70,10 @@
 
 Аддоны Zapret и «Свитчер раскладки» ставятся так же:
 
-1. Скачайте zip-пакет `zapret-addon-1.0.0.zip` или `switcher-addon-1.0.0.zip`
-   из их репозиториев (ссылки есть в README хаба).
+1. Скачайте `zapret-addon-1.0.0.zip` из
+   [Releases Zapret](https://github.com/CurnMen/Zapret-tools-Zapret/releases/latest)
+   или `switcher-addon-1.0.0.zip` из
+   [Releases Свитчера](https://github.com/CurnMen/Zapret-tools-Switcher/releases/latest).
 2. Вкладка «Аддоны» → «Установить аддон» → выберите zip.
 3. Аддон появится вкладкой сверху.
 

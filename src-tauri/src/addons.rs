@@ -1115,6 +1115,42 @@ fn addon_repo(id: &str) -> Option<(&'static str, &'static str)> {
     }
 }
 
+/// Находит ссылку на zip-пакет аддона в HTML страницы ассетов релиза
+/// GitHub (`/releases/expanded_assets/<tag>`). API GitHub не используется,
+/// потому что без токена он быстро упирается в лимит 60 запросов в час (403).
+fn find_release_zip_href(
+    html: &str,
+    owner: &str,
+    repo: &str,
+    tag: &str,
+    id: &str,
+) -> Option<String> {
+    let marker = format!("/{owner}/{repo}/releases/download/{tag}/");
+    let mut zips: Vec<&str> = Vec::new();
+    for chunk in html.split("href=\"") {
+        let Some(end) = chunk.find('"') else {
+            continue;
+        };
+        let href = &chunk[..end];
+        if !href.starts_with(&marker) {
+            continue;
+        }
+        let name = &href[marker.len()..];
+        if name.to_ascii_lowercase().ends_with(".zip") {
+            zips.push(href);
+        }
+    }
+    zips.iter()
+        .find(|href| {
+            href.rsplit('/')
+                .next()
+                .map(|name| name.contains(id))
+                .unwrap_or(false)
+        })
+        .or_else(|| zips.first())
+        .map(|href| (*href).to_string())
+}
+
 async fn download_latest_addon_zip(id: &str) -> Result<PathBuf, String> {
     let (owner, repo) = addon_repo(id).ok_or_else(|| "Неизвестный аддон".to_string())?;
     let client = reqwest::Client::builder()
@@ -1122,9 +1158,9 @@ async fn download_latest_addon_zip(id: &str) -> Result<PathBuf, String> {
         .timeout(Duration::from_secs(300))
         .build()
         .map_err(|e| e.to_string())?;
-    let api_url = format!("https://api.github.com/repos/{owner}/{repo}/releases/latest");
+    let latest_url = format!("https://github.com/{owner}/{repo}/releases/latest");
     let response = client
-        .get(&api_url)
+        .get(&latest_url)
         .send()
         .await
         .map_err(|e| format!("Сервер GitHub недоступен: {e}"))?;
@@ -1134,38 +1170,44 @@ async fn download_latest_addon_zip(id: &str) -> Result<PathBuf, String> {
             response.status()
         ));
     }
-    let body: Value = response.json().await.map_err(|e| e.to_string())?;
-    let asset = body
-        .get("assets")
-        .and_then(Value::as_array)
-        .and_then(|assets| {
-            assets
-                .iter()
-                .find(|item| {
-                    item.get("name")
-                        .and_then(Value::as_str)
-                        .map(|name| name.ends_with(".zip") && name.contains(id))
-                        .unwrap_or(false)
-                })
-                .or_else(|| {
-                    assets.iter().find(|item| {
-                        item.get("name")
-                            .and_then(Value::as_str)
-                            .map(|name| name.ends_with(".zip"))
-                            .unwrap_or(false)
-                    })
-                })
-        })
-        .ok_or_else(|| format!("В релизе {repo} нет zip-пакета аддона"))?;
-    let download_url = asset
-        .get("browser_download_url")
-        .and_then(Value::as_str)
-        .ok_or("У релиза нет ссылки на пакет")?;
-    let bytes = client
-        .get(download_url)
+    let final_url = response.url().to_string();
+    let tag = final_url
+        .split("/releases/tag/")
+        .nth(1)
+        .map(|part| part.split(['?', '#']).next().unwrap_or(part))
+        .filter(|tag| !tag.is_empty())
+        .ok_or_else(|| format!("В репозитории {repo} нет релизов"))?;
+    let assets_url = format!("https://github.com/{owner}/{repo}/releases/expanded_assets/{tag}");
+    let assets_response = client
+        .get(&assets_url)
         .send()
         .await
-        .map_err(|e| format!("Не удалось скачать пакет: {e}"))?
+        .map_err(|e| format!("Сервер GitHub недоступен: {e}"))?;
+    if !assets_response.status().is_success() {
+        return Err(format!(
+            "Не удалось получить файлы релиза {repo}: HTTP {}",
+            assets_response.status()
+        ));
+    }
+    let html = assets_response
+        .text()
+        .await
+        .map_err(|e| format!("Не удалось прочитать список файлов релиза: {e}"))?;
+    let href = find_release_zip_href(&html, owner, repo, tag, id)
+        .ok_or_else(|| format!("В релизе {repo} нет zip-пакета аддона"))?;
+    let download_url = format!("https://github.com{href}");
+    let package = client
+        .get(&download_url)
+        .send()
+        .await
+        .map_err(|e| format!("Не удалось скачать пакет: {e}"))?;
+    if !package.status().is_success() {
+        return Err(format!(
+            "Не удалось скачать пакет {repo}: HTTP {}",
+            package.status()
+        ));
+    }
+    let bytes = package
         .bytes()
         .await
         .map_err(|e| format!("Не удалось прочитать пакет: {e}"))?;
@@ -1422,6 +1464,21 @@ mod tests {
         let hub = read_hub_config(&root);
         assert!(!hub.auto_check_updates);
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn release_zip_href_prefers_matching_addon_asset() {
+        let html = r#"<a href="/CurnMen/Zapret-tools-Zapret/archive/refs/tags/v1.0.1.zip">src</a>
+<a href="/CurnMen/Zapret-tools-Zapret/releases/download/v1.0.1/zapret-addon-1.0.1.zip">pkg</a>"#;
+        assert_eq!(
+            find_release_zip_href(html, "CurnMen", "Zapret-tools-Zapret", "v1.0.1", "zapret")
+                .as_deref(),
+            Some("/CurnMen/Zapret-tools-Zapret/releases/download/v1.0.1/zapret-addon-1.0.1.zip")
+        );
+        assert!(
+            find_release_zip_href(html, "CurnMen", "Zapret-tools-Zapret", "v1.0.1", "other")
+                .is_some()
+        );
     }
 
     #[test]

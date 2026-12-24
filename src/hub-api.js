@@ -95,6 +95,14 @@
     el.scrollTop = el.scrollHeight;
   }
 
+  function runToastCallback(callback) {
+    try {
+      Promise.resolve(callback()).catch((error) => console.warn('Toast callback failed', error));
+    } catch (error) {
+      console.warn('Toast callback failed', error);
+    }
+  }
+
   function showToast(message, type = 'info', options = null) {
     const host = $id('toastContainer');
     if (!host) return;
@@ -115,7 +123,7 @@
         // Повторный клик до удаления тоста не должен запускать действие дважды.
         if (toast.classList.contains('is-leaving')) return;
         dismissToast(toast, 'action');
-        options.onAction();
+        runToastCallback(options.onAction);
       });
       toast.appendChild(action);
     }
@@ -143,7 +151,7 @@
     if (reason === 'dismiss' && typeof toast.__onDismiss === 'function') {
       const callback = toast.__onDismiss;
       toast.__onDismiss = null;
-      try { callback(); } catch (_) { /* отказ не должен ломать UI */ }
+      runToastCallback(callback);
     }
     setTimeout(() => toast.remove(), 180);
   }
@@ -229,8 +237,21 @@
     eventHandlers.get(key).push(handler);
   }
 
+  function withTimeout(promise, ms, message) {
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error(message)), ms);
+      Promise.resolve(promise).then(
+        value => { clearTimeout(timer); resolve(value); },
+        error => { clearTimeout(timer); reject(error); }
+      );
+    });
+  }
+  // Доступно аддонам по имени withTimeout (они выполняются в том же окне).
+  window.withTimeout = withTimeout;
+
   window.ZapretHub = {
     $id, escapeHtml, logTo, showToast, showConfirm, invoke, on, tauriInvoke,
     open: window.__TAURI__.dialog.open,
+    withTimeout,
   };
 })();

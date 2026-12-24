@@ -10,6 +10,10 @@
   const FLASH_KEY = 'zapretHub.flash';
 
   let addons = [];
+  const baseAddons = [
+    { id: 'zapret', name: 'Zapret', description: 'Управление версиями Zapret и обход DPI.' },
+    { id: 'switcher', name: 'Свитчер раскладки', description: 'Автопереключение раскладки и замена слов.' },
+  ];
   let hubConfig = { auto_check_updates: true };
   let licenseStatus = null;
   let activeView = 'manager';
@@ -283,11 +287,15 @@
 
   function renderManager() {
     const list = $id('addonList');
-    if (!addons.length) {
+    const installedIds = new Set(addons.map((a) => a.id));
+    const available = baseAddons.filter((b) => !installedIds.has(b.id));
+    if (!addons.length && !available.length) {
       list.innerHTML = '<div class="empty-state">Аддоны пока не установлены. Нажмите «Установить аддон» и выберите zip-пакет, например <code>zapret-addon.zip</code> или <code>switcher-addon.zip</code>.</div>';
       return;
     }
-    list.innerHTML = addons.map((addon) => {
+    let html = '';
+    if (addons.length) {
+      html += addons.map((addon) => {
       const statusText = !addon.enabled ? 'Отключён' : (addon.running ? 'Запущен' : 'Остановлен');
       const dotClass = addon.enabled && addon.running ? 'on' : '';
       return `
@@ -323,6 +331,25 @@
           </div>
         </div>`;
     }).join('');
+    }
+    if (available.length) {
+      html += '<div class="addon-available-section"><h3>Доступные для установки</h3></div>';
+      html += available.map((addon) => `
+        <div class="addon-card addon-card-available">
+          <div class="addon-card-icon">${iconHtml({ icon: null })}</div>
+          <div class="addon-card-body">
+            <div class="addon-card-title"><span>${escapeHtml(addon.name)}</span></div>
+            ${addon.description ? `<p class="addon-card-desc">${escapeHtml(addon.description)}</p>` : ''}
+            <div class="addon-card-actions">
+              <button class="btn btn-primary btn-sm" type="button" data-addon-install-free="${escapeHtml(addon.id)}">
+                <svg class="icon"><use href="#i-download"></use></svg>
+                Установить
+              </button>
+            </div>
+          </div>
+        </div>`).join('');
+    }
+    list.innerHTML = html;
   }
 
   async function refreshAddons() {
@@ -598,6 +625,24 @@
     }
   }
 
+  async function installFreeAddon(id) {
+    showToast('Устанавливаю аддон…', 'info');
+    try {
+      const info = await tauriInvoke('install_free_addon', { id });
+      await refreshAddons();
+      if (info.enabled) {
+        showToast('Аддон «' + info.name + '» установлен.', 'success');
+        await openAddon(info.id);
+      } else {
+        showToast('Аддон «' + info.name + '» установлен.', 'success');
+        showManager();
+      }
+    } catch (err) {
+      showToast('Не удалось установить аддон: ' + err, 'error', { timeout: 12000 });
+      await refreshAddons();
+    }
+  }
+
   async function setAddonEnabled(id, enabled) {
     const addon = addonById(id);
     if (!addon) return;
@@ -728,6 +773,8 @@
       if (update) { updateAddon(update.dataset.addonUpdate); return; }
       const remove = event.target.closest('[data-addon-remove]');
       if (remove) removeAddon(remove.dataset.addonRemove);
+      const installFree = event.target.closest('[data-addon-install-free]');
+      if (installFree) installFreeAddon(installFree.dataset.addonInstallFree);
     });
     $id('addonList').addEventListener('change', (event) => {
       const toggle = event.target.closest('[data-addon-toggle]');

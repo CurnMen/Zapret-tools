@@ -1220,6 +1220,39 @@ async fn download_latest_addon_zip(id: &str) -> Result<PathBuf, String> {
     Ok(temp)
 }
 
+/// Устанавливает базовый бесплатный аддон (zapret, switcher): скачивает
+/// актуальный пакет с GitHub Releases и ставит его существующим установщиком.
+#[tauri::command]
+pub async fn install_free_addon(
+    app: AppHandle,
+    manager: tauri::State<'_, Arc<AddonManager>>,
+    id: String,
+) -> Result<AddonInfo, String> {
+    if !is_valid_addon_id(&id) {
+        return Err("Недопустимый id аддона".into());
+    }
+    if addon_repo(&id).is_none() {
+        return Err("Этот аддон не является базовым бесплатным".into());
+    }
+    let data_dir = default_data_dir_from_app(&app);
+    let manifest_path = addons_dir(&data_dir).join(&id).join("manifest.json");
+    if manifest_path.is_file() {
+        return manager.info(&id);
+    }
+    let package = download_latest_addon_zip(&id).await?;
+    let install_manager = Arc::clone(&manager);
+    let source = package.clone();
+    let app_for_install = app.clone();
+    let result = tokio::task::spawn_blocking(move || {
+        install_manager.install_and_start(&app_for_install, &source)
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+    let _ = fs::remove_file(&package);
+    result?;
+    manager.info(&id)
+}
+
 /// Обновляет аддон: скачивает актуальный пакет (из GitHub Releases для
 /// бесплатных или с сервера лицензий для платных) и ставит его существующим
 /// установщиком.

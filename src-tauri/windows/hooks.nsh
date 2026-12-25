@@ -1,19 +1,20 @@
 ﻿; Хуки NSIS-инсталлятора Zapret Tools (подключается через bundle.windows.nsis.installerHooks).
 ;
-; Перед копированием файлов предлагаем добавить в исключения Windows Defender
-; папку установки и папку данных с аддонами (%APPDATA%\com.zapret.tools):
-; ML-эвристика Defender иногда ошибочно помечает zapret-tools.exe и
-; zapret-addon.exe как Trojan:Win32/Bearfoos.*!ml и удаляет их.
-; Вопрос задаётся только в обычной установке:
-; тихая установка (обновление, redeploy) его пропускает.
+; Перед копированием файлов показываем простое объяснение и предлагаем
+; добавить в исключения Windows Defender папку установки и папку данных
+; с аддонами (%APPDATA%\com.zapret.tools): сам хаб Defender не
+; трогает, но аддоны (zapret-addon.exe и др.) эвристика иногда ошибочно
+; помечает как Trojan:Win32/Bearfoos.*!ml и удаляет.
+; При отказе показываем предупреждение. Вопрос задаётся только в обычной
+; установке: тихая установка (обновление, redeploy) его пропускает.
 
 !macro NSIS_HOOK_PREINSTALL
   IfSilent zt_defender_skip
 
-  MessageBox MB_YESNO|MB_ICONQUESTION "Zapret Tools — открытая программа для обхода блокировок. Windows Defender иногда ошибочно считает её вирусом и удаляет.$\r$\n$\r$\nДобавить программу и её аддоны в исключения Defender, чтобы они не пропадали?$\r$\n$\r$\nWindows запросит подтверждение администратора." IDNO zt_defender_skip
+  MessageBox MB_YESNO|MB_ICONINFORMATION "Zapret Tools — открытая программа для обхода блокировок. Сам хаб безопасен, и Windows Defender на него не жалуется.$\r$\n$\r$\nЖалобы бывают только на аддоны — отдельные маленькие программы (например, Zapret или свитчер раскладки). Defender иногда по ошибке принимает их за вирусы и удаляет, хотя вреда в них нет.$\r$\n$\r$\nЧтобы аддоны не пропадали, добавьте папку программы и папку аддонов в исключения Defender.$\r$\n$\r$\nНажмите «Да», чтобы добавить (Windows попросит подтверждение администратора). Нажмите «Нет», чтобы пропустить.$\r$\n$\r$\nЕсли пропустить, Defender может удалить аддоны, и ими нельзя будет пользоваться." IDNO zt_defender_warn
 
-  ; Скрипт пишем только ASCII: путь установки (может быть с кириллицей)
-  ; передаётся аргументом командной строки в Unicode.
+  ; Скрипт пишем только ASCII: пути (могут быть с кириллицей)
+  ; передаются аргументами командной строки в Unicode.
   Delete "$TEMP\zt_defender_exclusion.ps1"
   Delete "$TEMP\zt_defender_exclusion.done"
   FileOpen $0 "$TEMP\zt_defender_exclusion.ps1" w
@@ -38,5 +39,10 @@
   zt_defender_done:
   Delete "$TEMP\zt_defender_exclusion.ps1"
   Delete "$TEMP\zt_defender_exclusion.done"
+  Goto zt_defender_skip
+
+  zt_defender_warn:
+  MessageBox MB_OK|MB_ICONEXCLAMATION "Исключения не добавлены.$\r$\n$\r$\nЕсли Defender удалит аддоны, ими нельзя будет пользоваться. Разрешить их можно вручную: «Безопасность Windows» → «Журнал защиты»."
+
   zt_defender_skip:
 !macroend

@@ -1,28 +1,30 @@
 ﻿; Хуки NSIS-инсталлятора Zapret Tools (подключается через bundle.windows.nsis.installerHooks).
 ;
-; Перед копированием файлов предлагаем добавить папку установки в исключения
-; Windows Defender: свитчер ставит хук клавиатуры, и ML-эвристика Defender
-; иногда помечает zapret-tools.exe как Trojan:Win32/Bearfoos.B!ml и удаляет его
-; прямо во время установки. Вопрос задаётся только в обычной установке:
+; Перед копированием файлов предлагаем добавить в исключения Windows Defender
+; папку установки и папку данных с аддонами (%APPDATA%\com.zapret.tools):
+; ML-эвристика Defender иногда ошибочно помечает zapret-tools.exe и
+; zapret-addon.exe как Trojan:Win32/Bearfoos.*!ml и удаляет их.
+; Вопрос задаётся только в обычной установке:
 ; тихая установка (обновление, redeploy) его пропускает.
 
 !macro NSIS_HOOK_PREINSTALL
   IfSilent zt_defender_skip
 
-  MessageBox MB_YESNO|MB_ICONQUESTION "Добавить папку установки в исключения Windows Defender?$\r$\n$\r$\nСвитчер раскладки ставит хук клавиатуры, поэтому Defender иногда считает zapret-tools.exe трояном. Исключение не даст ему удалить программу.$\r$\n$\r$\nПотребуются права администратора." IDNO zt_defender_skip
+  MessageBox MB_YESNO|MB_ICONQUESTION "Zapret Tools — открытая программа для обхода блокировок. Windows Defender иногда ошибочно считает её вирусом и удаляет.$\r$\n$\r$\nДобавить программу и её аддоны в исключения Defender, чтобы они не пропадали?$\r$\n$\r$\nWindows запросит подтверждение администратора." IDNO zt_defender_skip
 
   ; Скрипт пишем только ASCII: путь установки (может быть с кириллицей)
   ; передаётся аргументом командной строки в Unicode.
   Delete "$TEMP\zt_defender_exclusion.ps1"
   Delete "$TEMP\zt_defender_exclusion.done"
   FileOpen $0 "$TEMP\zt_defender_exclusion.ps1" w
-  FileWrite $0 "param([string]$$Path, [string]$$Done)$\r$\n"
+  FileWrite $0 "param([string]$$InstallDir, [string]$$AddonsDir, [string]$$Done)$\r$\n"
   FileWrite $0 "$$ErrorActionPreference = 'SilentlyContinue'$\r$\n"
-  FileWrite $0 "if ($$Path) { Add-MpPreference -ExclusionPath $$Path }$\r$\n"
+  FileWrite $0 "foreach ($$p in @($$InstallDir, $$AddonsDir)) { if ($$p) { Add-MpPreference -ExclusionPath $$p } }$\r$\n"
+  FileWrite $0 "foreach ($$pr in @('zapret-tools.exe', 'zapret-addon.exe')) { Add-MpPreference -ExclusionProcess $$pr }$\r$\n"
   FileWrite $0 "if ($$Done) { Set-Content -Path $$Done -Value 'ok' }$\r$\n"
   FileClose $0
 
-  ExecShell "runas" "powershell.exe" "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File $\"$TEMP\zt_defender_exclusion.ps1$\" -Path $\"$INSTDIR$\" -Done $\"$TEMP\zt_defender_exclusion.done$\"" SW_HIDE
+  ExecShell "runas" "powershell.exe" "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File $\"$TEMP\zt_defender_exclusion.ps1$\" -InstallDir $\"$INSTDIR$\" -AddonsDir $\"$APPDATA\com.zapret.tools$\" -Done $\"$TEMP\zt_defender_exclusion.done$\"" SW_HIDE
 
   ; Ждём до 20 секунд: подтверждение UAC и команду Add-MpPreference.
   StrCpy $1 0

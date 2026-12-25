@@ -29,7 +29,7 @@ jobs:
         run: cargo fmt --all -- --check
 
       - name: Clippy
-        run: cargo clippy --all-targets -- -D warnings
+        run: cargo clippy --workspace --all-targets -- -D warnings
 
       - name: Tests
         run: cargo test --workspace --lib
@@ -41,3 +41,6 @@ jobs:
         run: |
           node --check src/hub-api.js
           node --check src/hub.js
+
+      - name: License worker tests
+        run: node --test cloudflare/license-worker/test/worker.test.mjs

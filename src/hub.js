@@ -525,6 +525,7 @@
   async function loadAddon(addon) {
     const entry = { id: addon.id, root: null };
     loaded.set(addon.id, entry);
+    let styleLink = null;
     try {
       const base = ADDON_ORIGIN + addon.id + '/';
       const response = await fetch(base + addon.ui);
@@ -543,16 +544,21 @@
         link.href = base + addon.style;
         link.dataset.addonStyle = addon.id;
         document.head.appendChild(link);
+        styleLink = link;
       }
       await new Promise((resolve, reject) => {
         const script = document.createElement('script');
         script.src = base + addon.script;
         script.dataset.addonScript = addon.id;
         script.onload = () => resolve();
-        script.onerror = () => reject(new Error('скрипт аддона не загрузился'));
+        script.onerror = () => { script.remove(); reject(new Error('скрипт аддона не загрузился')); };
         document.head.appendChild(script);
       });
     } catch (err) {
+      // Неудачная загрузка не должна оставлять стиль и половину разметки:
+      // следующая попытка добавила бы второй <link>.
+      if (styleLink) styleLink.remove();
+      if (entry.root) entry.root.remove();
       loaded.delete(addon.id);
       throw err;
     }

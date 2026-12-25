@@ -262,6 +262,19 @@ fn http_client_with_timeout(secs: u64) -> Result<reqwest::Client, String> {
         .map_err(|e| format!("Не удалось создать HTTP-клиент: {e}"))
 }
 
+/// Текст ошибки reqwest вместе с причинами: без них в лог попадает только
+/// общее «error sending request for url», и причину (DNS, TLS, соединение)
+/// не видно.
+fn describe_request_error(err: &reqwest::Error) -> String {
+    let mut text = err.to_string();
+    let mut source = std::error::Error::source(err);
+    while let Some(cause) = source {
+        text.push_str(&format!(": {cause}"));
+        source = cause.source();
+    }
+    text
+}
+
 async fn post_json(
     client: &reqwest::Client,
     url: &str,
@@ -275,7 +288,7 @@ async fn post_json(
     let response = request
         .send()
         .await
-        .map_err(|e| format!("Сервер лицензий недоступен: {e}"))?;
+        .map_err(|e| format!("Сервер лицензий недоступен: {}", describe_request_error(&e)))?;
     let code = response.status().as_u16();
     let text = response.text().await.unwrap_or_default();
     let value = serde_json::from_str(&text).unwrap_or(Value::Null);
@@ -496,7 +509,7 @@ pub async fn download_package(data_dir: &Path, addon: &str) -> Result<PathBuf, S
         .json(&json!({ "addon": addon, "device": device }))
         .send()
         .await
-        .map_err(|e| format!("Сервер лицензий недоступен: {e}"))?;
+        .map_err(|e| format!("Сервер лицензий недоступен: {}", describe_request_error(&e)))?;
     let code = response.status().as_u16();
     if !(200..300).contains(&code) {
         let text = response.text().await.unwrap_or_default();

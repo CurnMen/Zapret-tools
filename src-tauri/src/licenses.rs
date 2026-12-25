@@ -232,8 +232,20 @@ fn device_identity() -> Result<DeviceIdentity, String> {
     Ok(DeviceIdentity { components, name })
 }
 
+/// Отпечаток компьютера не меняется за время работы программы, а его сборка
+/// запускает PowerShell и CIM-запросы. Кэшируем удачный результат на процесс.
+fn device_identity_cached() -> Result<DeviceIdentity, String> {
+    static CACHE: std::sync::OnceLock<DeviceIdentity> = std::sync::OnceLock::new();
+    if let Some(identity) = CACHE.get() {
+        return Ok(identity.clone());
+    }
+    let identity = device_identity()?;
+    let _ = CACHE.set(identity.clone());
+    Ok(identity)
+}
+
 async fn device_identity_async() -> Result<DeviceIdentity, String> {
-    tokio::task::spawn_blocking(device_identity)
+    tokio::task::spawn_blocking(device_identity_cached)
         .await
         .map_err(|e| format!("Не удалось собрать отпечаток устройства: {e}"))?
 }

@@ -337,9 +337,23 @@ fn cleanup_stale_staging(addons: &Path, max_age: Duration) {
             .ok()
             .and_then(|modified| now.duration_since(modified).ok())
             .is_some_and(|age| age >= max_age);
-        if old_enough {
-            let _ = fs::remove_dir_all(&path);
+        if !old_enough {
+            continue;
         }
+        // Если основной папки аддона нет, а резервная есть — возвращаем
+        // резервную на место (так бывает после сбоя замены файлов).
+        if let Some(rest) = name.strip_prefix(".backup-") {
+            if let Some((id, stamp)) = rest.rsplit_once('-') {
+                let restore = is_valid_addon_id(id)
+                    && !stamp.is_empty()
+                    && stamp.chars().all(|c| c.is_ascii_digit())
+                    && !addons.join(id).exists();
+                if restore && fs::rename(&path, addons.join(id)).is_ok() {
+                    continue;
+                }
+            }
+        }
+        let _ = fs::remove_dir_all(&path);
     }
 }
 
@@ -1564,10 +1578,15 @@ mod tests {
         fs::write(addons.join(".staging-1-0/file.bin"), b"x").expect("file");
         fs::create_dir_all(addons.join(".backup-zapret-1")).expect("backup");
         fs::create_dir_all(addons.join("zapret")).expect("addon");
+        // Резервная копия без живой папки аддона возвращается на место.
+        fs::create_dir_all(addons.join(".backup-switcher-2")).expect("backup lost");
+        fs::write(addons.join(".backup-switcher-2/manifest.json"), "{}").expect("file");
         cleanup_stale_staging(&addons, Duration::ZERO);
         assert!(!addons.join(".staging-1-0").exists());
         assert!(!addons.join(".backup-zapret-1").exists());
         assert!(addons.join("zapret").exists());
+        assert!(addons.join("switcher/manifest.json").is_file());
+        assert!(!addons.join(".backup-switcher-2").exists());
         let _ = fs::remove_dir_all(&root);
     }
 

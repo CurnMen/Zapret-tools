@@ -470,9 +470,9 @@ pub fn scan_addons(addons: &Path, disabled: &[String]) -> Vec<AddonInfo> {
         let Ok(manifest) = read_manifest(&path.join("manifest.json")) else {
             continue;
         };
-        if check_package_files(&path, &manifest).is_err() {
-            continue;
-        }
+        // Файл бэкенда может пропасть (например, антивирус удалил exe).
+        // Аддон всё равно показываем в списке, чтобы его можно было
+        // переустановить или обновить из интерфейса.
         let enabled = !disabled.iter().any(|id| id == &manifest.id);
         result.push(AddonInfo {
             id: manifest.id.clone(),
@@ -533,8 +533,28 @@ impl AddonManager {
         !config.disabled_addons.iter().any(|item| item == id)
     }
 
+    /// Установлен ли аддон и включён ли он в конфиге хаба.
+    pub fn is_enabled_addon(&self, id: &str) -> bool {
+        self.addons_dir.join(id).join("manifest.json").is_file() && self.is_enabled(id)
+    }
+
     pub fn is_running(&self, id: &str) -> bool {
-        self.lock_processes().contains_key(id)
+        let mut processes = self.lock_processes();
+        let exited = match processes.get(id) {
+            None => return false,
+            Some(running) => running
+                .child
+                .lock()
+                .map(|mut child| matches!(child.try_wait(), Ok(Some(_))))
+                .unwrap_or(false),
+        };
+        if exited {
+            // Процесс завершился сам (ошибка, убит извне): не считаем его
+            // запущенным, чтобы следующий вызов запустил его заново.
+            processes.remove(id);
+            return false;
+        }
+        true
     }
 
     fn info_for(&self, manifest: &AddonManifest) -> AddonInfo {
@@ -629,15 +649,21 @@ impl AddonManager {
     pub fn install(&self, source: &Path) -> Result<AddonManifest, String> {
         // Id известен из manifest.json пакета: останавливаем старую версию до
         // замены файлов, иначе Windows не даст перезаписать работающий exe.
-        let id = peek_manifest(source)?.id;
+        let peeked = peek_manifest(source)?;
+        let id = peeked.id.clone();
         self.stop_process(&id);
+        // Переустановка выключенного бесплатного аддона не должна включать его
+        // обратно. Платный без лицензии выключен принудительно, и после
+        // активации ключа переустановка снова его включает.
+        let was_disabled =
+            !peeked.paid && self.addons_dir.join(&id).is_dir() && !self.is_enabled(&id);
         let manifest = install_addon_package(source, &self.addons_dir)?;
         // Платный аддон без активной лицензии устанавливаем выключенным:
         // включить его можно будет после активации ключа.
         let allowed =
             crate::licenses::ensure_addon_allowed(&self.data_dir, &manifest.id, manifest.paid)
                 .is_ok();
-        self.set_enabled_in_config(&manifest.id, allowed)?;
+        self.set_enabled_in_config(&manifest.id, allowed && !was_disabled)?;
         Ok(manifest)
     }
 
@@ -1107,10 +1133,11 @@ pub async fn restart_addon(
 }
 
 fn addon_repo(id: &str) -> Option<(&'static str, &'static str)> {
+    // Только бесплатные базовые аддоны: платный Avalon ставится с сервера
+    // лицензий, а не с публичного GitHub.
     match id {
         "zapret" => Some(("CurnMen", "Zapret-tools-Zapret")),
         "switcher" => Some(("CurnMen", "Zapret-tools-Switcher")),
-        "avalon" => Some(("CurnMen", "Zapret-tools-Avalon")),
         _ => None,
     }
 }
@@ -1270,7 +1297,6 @@ pub async fn update_addon(
     let paid = read_manifest(&manifest_path)
         .map(|m| m.paid)
         .unwrap_or(false);
-    let was_enabled = manager.info(&id).map(|i| i.enabled).unwrap_or(false);
     let package = if paid {
         crate::licenses::download_package(&data_dir, &id).await?
     } else {
@@ -1285,9 +1311,6 @@ pub async fn update_addon(
     .await
     .map_err(|e| e.to_string())?;
     let _ = fs::remove_file(&package);
-    if result.is_ok() && !was_enabled {
-        let _ = manager.set_enabled(&app, &id, false);
-    }
     result?;
     manager.info(&id)
 }
@@ -1402,6 +1425,59 @@ mod tests {
         let disabled = scan_addons(&addons, &["zapret".to_string()]);
         assert!(!disabled[0].enabled);
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn reinstall_keeps_disabled_addon_disabled() {
+        let root = temp_dir("disabled");
+        let src = root.join("pkg");
+        fs::create_dir_all(src.join("ui")).expect("ui");
+        fs::create_dir_all(src.join("backend")).expect("backend");
+        fs::write(src.join("ui/index.html"), "<div>ok</div>").expect("html");
+        fs::write(src.join("ui/panel.js"), "1").expect("js");
+        fs::write(src.join("backend/test.exe"), b"MZ").expect("exe");
+        fs::write(
+            src.join("manifest.json"),
+            serde_json::to_string(&valid_manifest("zapret")).expect("manifest"),
+        )
+        .expect("manifest file");
+
+        let manager = AddonManager::new(root.clone());
+        manager.install(&src).expect("install");
+        assert!(manager.info("zapret").expect("info").enabled);
+        manager
+            .set_enabled_in_config("zapret", false)
+            .expect("disable");
+        manager.install(&src).expect("reinstall");
+        assert!(!manager.info("zapret").expect("info").enabled);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn addon_with_missing_backend_stays_in_list() {
+        let root = temp_dir("missing-backend");
+        let addons = root.join("addons");
+        let dir = addons.join("zapret");
+        fs::create_dir_all(dir.join("ui")).expect("ui");
+        fs::write(dir.join("ui/index.html"), "<div>ok</div>").expect("html");
+        fs::write(dir.join("ui/panel.js"), "1").expect("js");
+        fs::write(
+            dir.join("manifest.json"),
+            serde_json::to_string(&valid_manifest("zapret")).expect("manifest"),
+        )
+        .expect("manifest file");
+
+        let list = scan_addons(&addons, &[]);
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].id, "zapret");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn free_addon_repo_excludes_paid_avalon() {
+        assert!(addon_repo("zapret").is_some());
+        assert!(addon_repo("switcher").is_some());
+        assert!(addon_repo("avalon").is_none());
     }
 
     #[test]

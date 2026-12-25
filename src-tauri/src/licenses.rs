@@ -395,11 +395,17 @@ async fn check_config(data_dir: &Path) -> Result<(), String> {
         write_license_config(data_dir, &config)?;
         return Ok(());
     }
+    let error_code = body.get("error").and_then(Value::as_str).unwrap_or("");
     let text = server_error_text(
-        body.get("error").and_then(Value::as_str).unwrap_or(""),
+        error_code,
         code,
         body.get("message").and_then(Value::as_str),
     );
+    // Сессия живёт неделю; если приложение давно не открывали, она истекла.
+    // Ключ сохранён в конфиге — активируем заново без участия пользователя.
+    if error_code == "unknown_token" && !config.key.trim().is_empty() {
+        return activate_config(data_dir, &config.key).await.map(|_| ());
+    }
     // Явный отказ сервера: лицензия не действует на этом компьютере.
     if code < 500 {
         config.valid_until = 0;
@@ -523,7 +529,17 @@ pub async fn activate_license(app: AppHandle, key: String) -> Result<LicenseStat
         .unwrap_or_else(|_| crate::addons::default_data_dir());
     activate_config(&data_dir, &key).await?;
     stop_disallowed_paid_addons(&app);
-    Ok(status_from(&read_license_config(&data_dir), now_unix()))
+    let status = status_from(&read_license_config(&data_dir), now_unix());
+    // Установленный платный аддон, выключенный из-за отсутствия лицензии,
+    // включается сразу после активации ключа.
+    if status.active && !status.addon.is_empty() {
+        if let Some(manager) = app.try_state::<std::sync::Arc<crate::addons::AddonManager>>() {
+            if !manager.is_enabled_addon(&status.addon) {
+                let _ = manager.set_enabled(&app, &status.addon, true);
+            }
+        }
+    }
+    Ok(status)
 }
 
 #[tauri::command]

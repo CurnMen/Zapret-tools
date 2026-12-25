@@ -99,6 +99,7 @@
   let appUpdateInFlight = false;
   let appUpdateTimer = null;
   const APP_UPDATE_INTERVAL_MS = 6 * 60 * 60 * 1000;
+  const LICENSE_CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000;
 
   // Не даёт сетевому запросу подвесить интерфейс: плагин updater не всегда
   // возвращает управление, если GitHub не отвечает.
@@ -361,6 +362,11 @@
     }
     renderNav();
     renderManager();
+    // Открытый аддон мог выключиться (истекла или удалена лицензия).
+    if (activeView !== 'manager') {
+      const active = addonById(activeView);
+      if (!active || !active.enabled) showManager();
+    }
   }
 
   function formatUnixDate(ts) {
@@ -444,13 +450,19 @@
   }
 
   async function checkLicense(manual) {
+    let checked = false;
     try {
       licenseStatus = await tauriInvoke('check_license');
+      checked = true;
     } catch (err) {
       if (manual) showToast('Проверка лицензии: ' + err, 'error', { timeout: 10000 });
     }
     await refreshLicense();
-    if (manual) showToast(licenseStatus && licenseStatus.active ? 'Лицензия действительна.' : 'Лицензия не активна.', licenseStatus && licenseStatus.active ? 'success' : 'info');
+    await refreshAddons();
+    // При ошибке связи проверка не удалась: не показываем ложное «действительна».
+    if (manual && checked) {
+      showToast(licenseStatus && licenseStatus.active ? 'Лицензия действительна.' : 'Лицензия не активна.', licenseStatus && licenseStatus.active ? 'success' : 'info');
+    }
   }
 
   async function downloadPaidAddon() {
@@ -736,12 +748,17 @@
     if (licenseStatus && licenseStatus.configured) {
       checkLicense(false);
     }
+    setInterval(() => {
+      if (licenseStatus && licenseStatus.configured) checkLicense(false);
+    }, LICENSE_CHECK_INTERVAL_MS);
 
     $id('toggleAppUpdates').onchange = async (e) => {
       hubConfig.auto_check_updates = e.target.checked;
       try {
         await tauriInvoke('set_auto_check_updates', { enabled: e.target.checked });
       } catch (err) {
+        e.target.checked = !e.target.checked;
+        hubConfig.auto_check_updates = e.target.checked;
         showToast('Не удалось сохранить настройку: ' + err, 'error');
       }
       scheduleAppUpdateCheck();

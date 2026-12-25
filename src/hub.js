@@ -2,7 +2,7 @@
 (function () {
   'use strict';
   const Hub = window.ZapretHub;
-  const { $id, escapeHtml, showToast, showConfirm, tauriInvoke, open } = Hub;
+  const { $id, escapeHtml, showToast, showConfirm, tauriInvoke, open, withTimeout } = Hub;
   const { enable, disable, isEnabled } = window.__TAURI__.autostart;
 
   // На Windows файлы аддонов отдаёт пользовательский протокол Tauri.
@@ -10,6 +10,14 @@
   const FLASH_KEY = 'zapretHub.flash';
 
   let addons = [];
+  // Идёт операция с аддоном: кнопки карточки блокируются, чтобы двойной
+  // клик не запустил установку или удаление дважды.
+  const addonBusy = new Set();
+  function markAddonBusy(id, busy) {
+    if (busy) addonBusy.add(id);
+    else addonBusy.delete(id);
+    renderManager();
+  }
   const baseAddons = [
     { id: 'zapret', name: 'Zapret', description: 'Управление версиями Zapret и обход DPI.' },
     { id: 'switcher', name: 'Свитчер раскладки', description: 'Автопереключение раскладки и замена слов.' },
@@ -101,18 +109,8 @@
   const APP_UPDATE_INTERVAL_MS = 6 * 60 * 60 * 1000;
   const LICENSE_CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000;
 
-  // Не даёт сетевому запросу подвесить интерфейс: плагин updater не всегда
+  // withTimeout берётся из Hub (hub-api.js): плагин updater не всегда
   // возвращает управление, если GitHub не отвечает.
-  function withTimeout(promise, ms, message) {
-    return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error(message)), ms);
-      promise.then(
-        value => { clearTimeout(timer); resolve(value); },
-        error => { clearTimeout(timer); reject(error); }
-      );
-    });
-  }
-
   async function runAppUpdateCheck({ silent = false } = {}) {
     if (appUpdateInFlight) return;
     appUpdateInFlight = true;
@@ -299,6 +297,7 @@
       html += addons.map((addon) => {
       const statusText = !addon.enabled ? 'Отключён' : (addon.running ? 'Запущен' : 'Остановлен');
       const dotClass = addon.enabled && addon.running ? 'on' : '';
+      const busy = addonBusy.has(addon.id) ? ' disabled' : '';
       return `
         <div class="addon-card">
           <div class="addon-card-icon">${iconHtml(addon)}</div>
@@ -312,19 +311,19 @@
             ${addon.description ? `<p class="addon-card-desc">${escapeHtml(addon.description)}</p>` : ''}
             <div class="addon-card-actions">
               <label class="switch" title="Включить или отключить аддон">
-                <input type="checkbox" data-addon-toggle="${escapeHtml(addon.id)}" ${addon.enabled ? 'checked' : ''}>
+                <input type="checkbox" data-addon-toggle="${escapeHtml(addon.id)}" ${addon.enabled ? 'checked' : ''}${busy}>
                 <span class="switch-track"><span class="switch-thumb"></span></span>
                 <span>Включён</span>
               </label>
-              <button class="btn btn-secondary btn-sm" type="button" data-addon-restart="${escapeHtml(addon.id)}" ${addon.enabled ? '' : 'disabled'}>
+              <button class="btn btn-secondary btn-sm" type="button" data-addon-restart="${escapeHtml(addon.id)}" ${addon.enabled ? '' : 'disabled'}${busy}>
                 <svg class="icon"><use href="#i-rotate"></use></svg>
                 Перезапустить
               </button>
-              <button class="btn btn-secondary btn-sm" type="button" data-addon-update="${escapeHtml(addon.id)}">
+              <button class="btn btn-secondary btn-sm" type="button" data-addon-update="${escapeHtml(addon.id)}"${busy}>
                 <svg class="icon"><use href="#i-download"></use></svg>
                 Обновить
               </button>
-              <button class="btn btn-danger btn-sm" type="button" data-addon-remove="${escapeHtml(addon.id)}">
+              <button class="btn btn-danger btn-sm" type="button" data-addon-remove="${escapeHtml(addon.id)}"${busy}>
                 <svg class="icon"><use href="#i-trash"></use></svg>
                 Удалить
               </button>
@@ -342,7 +341,7 @@
             <div class="addon-card-title"><span>${escapeHtml(addon.name)}</span></div>
             ${addon.description ? `<p class="addon-card-desc">${escapeHtml(addon.description)}</p>` : ''}
             <div class="addon-card-actions">
-              <button class="btn btn-primary btn-sm" type="button" data-addon-install-free="${escapeHtml(addon.id)}">
+              <button class="btn btn-primary btn-sm" type="button" data-addon-install-free="${escapeHtml(addon.id)}"${addonBusy.has(addon.id) ? ' disabled' : ''}>
                 <svg class="icon"><use href="#i-download"></use></svg>
                 Установить
               </button>
@@ -641,6 +640,8 @@
   }
 
   async function installFreeAddon(id) {
+    if (addonBusy.has(id)) return;
+    markAddonBusy(id, true);
     showToast('Устанавливаю аддон…', 'info');
     try {
       const info = await tauriInvoke('install_free_addon', { id });
@@ -655,12 +656,15 @@
     } catch (err) {
       showToast('Не удалось установить аддон: ' + err, 'error', { timeout: 12000 });
       await refreshAddons();
+    } finally {
+      markAddonBusy(id, false);
     }
   }
 
   async function setAddonEnabled(id, enabled) {
     const addon = addonById(id);
-    if (!addon) return;
+    if (!addon || addonBusy.has(id)) return;
+    markAddonBusy(id, true);
     try {
       await tauriInvoke('set_addon_enabled', { id, enabled });
       if (loaded.has(id)) {
@@ -675,21 +679,29 @@
     } catch (err) {
       showToast('Не удалось изменить состояние аддона: ' + err, 'error');
       await refreshAddons();
+    } finally {
+      markAddonBusy(id, false);
     }
   }
 
   async function restartAddon(id) {
+    if (addonBusy.has(id)) return;
+    markAddonBusy(id, true);
     try {
       const info = await tauriInvoke('restart_addon', { id });
       showToast('Аддон «' + info.name + '» перезапущен.', 'success');
       await refreshAddons();
     } catch (err) {
       showToast('Не удалось перезапустить аддон: ' + err, 'error');
+    } finally {
+      markAddonBusy(id, false);
     }
   }
 
   async function updateAddon(id) {
+    if (addonBusy.has(id)) return;
     const addon = addonById(id);
+    markAddonBusy(id, true);
     showToast('Обновление аддона «' + (addon ? addon.name : id) + '»...', 'info');
     try {
       const info = await tauriInvoke('update_addon', { id });
@@ -698,13 +710,16 @@
       if (loaded.has(id)) reloadWithFlash('Аддон «' + info.name + '» обновлён.');
     } catch (err) {
       showToast('Не удалось обновить аддон: ' + err, 'error');
+    } finally {
+      markAddonBusy(id, false);
     }
   }
 
   async function removeAddon(id) {
     const addon = addonById(id);
-    if (!addon) return;
+    if (!addon || addonBusy.has(id)) return;
     if (!(await showConfirm('Удалить аддон «' + addon.name + '»? Настройки аддона сохранятся, пакет можно установить снова.'))) return;
+    markAddonBusy(id, true);
     try {
       await tauriInvoke('uninstall_addon', { id });
       if (loaded.has(id)) {
@@ -715,6 +730,8 @@
       await refreshAddons();
     } catch (err) {
       showToast('Не удалось удалить аддон: ' + err, 'error');
+    } finally {
+      markAddonBusy(id, false);
     }
   }
 

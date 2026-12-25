@@ -96,7 +96,7 @@ fn tray_zapret_service(action: &str) {
         _ => return,
     };
     let ps_command = format!(
-        "Start-Process cmd -ArgumentList '/c {}' -Verb RunAs",
+        "Start-Process cmd -ArgumentList '/c {}' -Verb RunAs -WindowStyle Hidden",
         sc_cmd
     );
     let mut command = std::process::Command::new("powershell");

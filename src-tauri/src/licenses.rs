@@ -318,13 +318,22 @@ async fn activate_config(data_dir: &Path, key: &str) -> Result<LicenseConfig, St
     let device = device_identity_async().await?;
     let client = http_client()?;
     let url = format!("{}/activate", api.trim_end_matches('/'));
-    let (code, body) = post_json(
+    let (code, body) = match post_json(
         &client,
         &url,
         None,
         &json!({ "key": key, "device": device }),
     )
-    .await?;
+    .await
+    {
+        Ok(pair) => pair,
+        Err(err) => {
+            config.checked_at = now_unix();
+            config.last_error = err.clone();
+            let _ = write_license_config(data_dir, &config);
+            return Err(err);
+        }
+    };
     if !(200..300).contains(&code) {
         let text = server_error_text(
             body.get("error").and_then(Value::as_str).unwrap_or(""),
@@ -418,13 +427,33 @@ async fn check_config(data_dir: &Path) -> Result<(), String> {
         return activate_config(data_dir, &config.key).await.map(|_| ());
     }
     // Явный отказ сервера: лицензия не действует на этом компьютере.
-    if code < 500 {
+    // Прочие ответы (429, 408, 404 и т. п.) не должны отнимать льготный
+    // период: это может быть временная ошибка сети или шлюза.
+    if is_license_denial(error_code) {
         config.valid_until = 0;
     }
     config.checked_at = now;
     config.last_error = text.clone();
     let _ = write_license_config(data_dir, &config);
     Err(text)
+}
+
+/// Коды ошибок сервера, при которых лицензия точно не действует (отзыв,
+/// истечение срока, чужое устройство). По остальным ошибкам офлайн-льгота
+/// `valid_until` сохраняется.
+fn is_license_denial(error_code: &str) -> bool {
+    matches!(
+        error_code,
+        "unknown_token"
+            | "device_not_found"
+            | "wrong_device"
+            | "license_expired"
+            | "license_not_found"
+            | "key_revoked"
+            | "key_expired"
+            | "key_deactivated"
+            | "not_allowed"
+    )
 }
 
 fn is_valid_addon_id(id: &str) -> bool {
@@ -467,16 +496,7 @@ pub async fn download_package(data_dir: &Path, addon: &str) -> Result<PathBuf, S
             body.get("message").and_then(Value::as_str),
         );
         // Отказ по токену, устройству или сроку: лицензия больше не действует.
-        if matches!(
-            error_code,
-            "unknown_token"
-                | "device_not_found"
-                | "wrong_device"
-                | "license_expired"
-                | "key_revoked"
-                | "key_expired"
-                | "license_not_found"
-        ) {
+        if is_license_denial(error_code) {
             let mut broken = config;
             broken.valid_until = 0;
             broken.checked_at = now;
@@ -719,6 +739,24 @@ mod tests {
             .expect_err("no license must fail");
         assert!(err.contains("платный"));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn only_explicit_denials_drop_offline_grace() {
+        for code in [
+            "key_revoked",
+            "key_expired",
+            "license_expired",
+            "wrong_device",
+            "device_not_found",
+            "license_not_found",
+            "not_allowed",
+        ] {
+            assert!(is_license_denial(code), "отказ: {code}");
+        }
+        for code in ["server_error", "forbidden", "bad_request", "bad_device", ""] {
+            assert!(!is_license_denial(code), "временная ошибка: {code}");
+        }
     }
 
     #[test]

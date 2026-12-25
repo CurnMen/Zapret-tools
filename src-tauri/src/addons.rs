@@ -325,7 +325,7 @@ fn cleanup_stale_staging(addons: &Path, max_age: Duration) {
         let Some(name) = entry.file_name().to_str().map(str::to_string) else {
             continue;
         };
-        if !name.starts_with(".staging-") {
+        if !name.starts_with(".staging-") && !name.starts_with(".backup-") {
             continue;
         }
         let path = entry.path();
@@ -449,6 +449,9 @@ fn install_from_zip(zip_path: &Path, addons: &Path) -> Result<AddonManifest, Str
 }
 
 /// Переносит распакованный пакет в `addons/<id>`, сохраняя config.json аддона.
+///
+/// Старая папка сначала уходит в `.backup-*`, а не удаляется: если перенос
+/// новой версии не удался (файл занят, нет прав), старая возвращается на место.
 fn finish_install(staging: &Path, addons: &Path, manifest: &AddonManifest) -> Result<(), String> {
     let target = addons.join(&manifest.id);
     let old_config = target.join("config.json");
@@ -456,10 +459,28 @@ fn finish_install(staging: &Path, addons: &Path, manifest: &AddonManifest) -> Re
     if let Some(saved) = saved_config {
         fs::write(staging.join("config.json"), saved).map_err(|e| e.to_string())?;
     }
-    if target.exists() {
-        fs::remove_dir_all(&target).map_err(|e| e.to_string())?;
+    let backup = if target.exists() {
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or_default();
+        let backup = addons.join(format!(".backup-{}-{stamp}", manifest.id));
+        let _ = fs::remove_dir_all(&backup);
+        fs::rename(&target, &backup)
+            .map_err(|e| format!("Не удалось заменить старую версию аддона: {e}"))?;
+        Some(backup)
+    } else {
+        None
+    };
+    if let Err(err) = fs::rename(staging, &target) {
+        if let Some(backup) = &backup {
+            let _ = fs::rename(backup, &target);
+        }
+        return Err(err.to_string());
     }
-    fs::rename(staging, &target).map_err(|e| e.to_string())?;
+    if let Some(backup) = backup {
+        let _ = fs::remove_dir_all(&backup);
+    }
     Ok(())
 }
 
@@ -800,9 +821,13 @@ impl AddonManager {
         let mut child = command
             .spawn()
             .map_err(|e| format!("Не удалось запустить аддон «{id}»: {e}"))?;
-        let stdin = child.stdin.take().ok_or("У аддона нет stdin")?;
-        let stdout = child.stdout.take().ok_or("У аддона нет stdout")?;
-        let stderr = child.stderr.take().ok_or("У аддона нет stderr")?;
+        let (Some(stdin), Some(stdout), Some(stderr)) =
+            (child.stdin.take(), child.stdout.take(), child.stderr.take())
+        else {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(format!("Не удалось получить каналы аддона «{id}»"));
+        };
 
         let pending: PendingMap = Arc::new(Mutex::new(HashMap::new()));
 
@@ -1537,9 +1562,11 @@ mod tests {
         let addons = root.join("addons");
         fs::create_dir_all(addons.join(".staging-1-0/sub")).expect("staging");
         fs::write(addons.join(".staging-1-0/file.bin"), b"x").expect("file");
+        fs::create_dir_all(addons.join(".backup-zapret-1")).expect("backup");
         fs::create_dir_all(addons.join("zapret")).expect("addon");
         cleanup_stale_staging(&addons, Duration::ZERO);
         assert!(!addons.join(".staging-1-0").exists());
+        assert!(!addons.join(".backup-zapret-1").exists());
         assert!(addons.join("zapret").exists());
         let _ = fs::remove_dir_all(&root);
     }

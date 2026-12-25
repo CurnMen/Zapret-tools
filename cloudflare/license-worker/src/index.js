@@ -281,8 +281,23 @@ async function handleDownload(request, env) {
   return response;
 }
 
+// Сравнение без раннего выхода: длина уже видна по запросу, а побайтовое
+// сравнение не даёт подобрать токен по времени ответа.
+function constantTimeEqual(a, b) {
+  const left = new TextEncoder().encode(String(a));
+  const right = new TextEncoder().encode(String(b));
+  if (left.length !== right.length) return false;
+  let diff = 0;
+  for (let i = 0; i < left.length; i += 1) diff |= left[i] ^ right[i];
+  return diff === 0;
+}
+
+function adminAllowed(request, env) {
+  return Boolean(env.ADMIN_TOKEN) && constantTimeEqual(bearer(request), env.ADMIN_TOKEN);
+}
+
 async function handleAdminKeys(request, env) {
-  if (!env.ADMIN_TOKEN || bearer(request) !== env.ADMIN_TOKEN) return fail('forbidden', 403);
+  if (!adminAllowed(request, env)) return fail('forbidden', 403);
   const body = await readJson(request);
   if (!body) return fail('bad_request', 400);
   const addon = body.addon === undefined || body.addon === '' ? '' : normalizeAddon(body.addon);
@@ -311,7 +326,7 @@ async function handleAdminKeys(request, env) {
 }
 
 async function handleAdminRevoke(request, env) {
-  if (!env.ADMIN_TOKEN || bearer(request) !== env.ADMIN_TOKEN) return fail('forbidden', 403);
+  if (!adminAllowed(request, env)) return fail('forbidden', 403);
   const body = await readJson(request);
   const key = normalizeKey(body && body.key);
   if (!key) return fail('bad_request', 400);
@@ -321,7 +336,7 @@ async function handleAdminRevoke(request, env) {
 }
 
 async function handleResetDevices(request, env) {
-  if (!env.ADMIN_TOKEN || bearer(request) !== env.ADMIN_TOKEN) return fail('forbidden', 403);
+  if (!adminAllowed(request, env)) return fail('forbidden', 403);
   const body = await readJson(request);
   const key = normalizeKey(body && body.key);
   if (!key) return fail('bad_request', 400);

@@ -369,13 +369,24 @@ async fn check_config(data_dir: &Path) -> Result<(), String> {
     let client = http_client()?;
     let url = format!("{}/check", api.trim_end_matches('/'));
     let now = now_unix();
-    let (code, body) = post_json(
+    let (code, body) = match post_json(
         &client,
         &url,
         Some(config.token.trim()),
         &json!({ "device": device }),
     )
-    .await?;
+    .await
+    {
+        Ok(pair) => pair,
+        Err(err) => {
+            // Связь с сервером пропала: льготный период (valid_until) не
+            // трогаем, но причину сохраняем, чтобы её было видно в интерфейсе.
+            config.checked_at = now;
+            config.last_error = err.clone();
+            let _ = write_license_config(data_dir, &config);
+            return Err(err);
+        }
+    };
     if (200..300).contains(&code) {
         config.addon = body
             .get("addon")

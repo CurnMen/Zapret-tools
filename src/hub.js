@@ -362,6 +362,7 @@
     }
     renderNav();
     renderManager();
+    if (licenseStatus) renderLicense();
     // Открытый аддон мог выключиться (истекла или удалена лицензия).
     if (activeView !== 'manager') {
       const active = addonById(activeView);
@@ -386,8 +387,10 @@
     if (dot) dot.classList.toggle('on', !!licenseStatus.active);
     if (licenseStatus.active) {
       const until = licenseStatus.expires_at ? ('до ' + formatUnixDate(licenseStatus.expires_at)) : 'бессрочно';
+      const addon = addonById(licenseStatus.addon);
+      const addonLabel = addon ? addon.name : licenseStatus.addon;
       statusEl.textContent = licenseStatus.addon
-        ? ('Активна (' + licenseStatus.addon + '), ' + until)
+        ? ('Активна (' + addonLabel + '), ' + until)
         : ('Активна, ' + until);
     } else if (licenseStatus.configured) {
       statusEl.textContent = licenseStatus.last_error || 'Лицензия не активна';

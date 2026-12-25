@@ -23,6 +23,12 @@ const MAX_TOTAL_BYTES: u64 = 200 * 1024 * 1024;
 const MAX_MANIFEST_BYTES: u64 = 64 * 1024;
 const MAX_ID_LEN: usize = 40;
 const CALL_TIMEOUT: Duration = Duration::from_secs(30 * 60);
+/// Столько живёт недоделанная установка, прежде чем её папку уберут при старте.
+const STAGING_MAX_AGE: Duration = Duration::from_secs(60 * 60);
+/// Предел размера пакета, который хаб скачивает с GitHub Releases.
+const MAX_DOWNLOAD_BYTES: u64 = 200 * 1024 * 1024;
+/// Лог хаба растёт вечно; при 2 МБ файл уходит в `.1`.
+const HUB_LOG_MAX_BYTES: u64 = 2 * 1024 * 1024;
 
 /// Конфиг хаба: какие аддоны отключены и автопроверка обновлений хаба.
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -308,6 +314,35 @@ fn unique_staging_dir(addons: &Path) -> PathBuf {
     addons.join(format!(".staging-{}-{seq}", std::process::id()))
 }
 
+/// Удаляет брошенные папки `.staging-*` старше `max_age`. Они остаются после
+/// аварийного закрытия хаба во время установки аддона и могут занимать до 200 МБ.
+fn cleanup_stale_staging(addons: &Path, max_age: Duration) {
+    let Ok(entries) = fs::read_dir(addons) else {
+        return;
+    };
+    let now = std::time::SystemTime::now();
+    for entry in entries.flatten() {
+        let Some(name) = entry.file_name().to_str().map(str::to_string) else {
+            continue;
+        };
+        if !name.starts_with(".staging-") {
+            continue;
+        }
+        let path = entry.path();
+        if !path.is_dir() {
+            continue;
+        }
+        let old_enough = fs::metadata(&path)
+            .and_then(|meta| meta.modified())
+            .ok()
+            .and_then(|modified| now.duration_since(modified).ok())
+            .is_some_and(|age| age >= max_age);
+        if old_enough {
+            let _ = fs::remove_dir_all(&path);
+        }
+    }
+}
+
 fn install_from_dir(src: &Path, addons: &Path) -> Result<AddonManifest, String> {
     let manifest = read_manifest(&src.join("manifest.json"))?;
     check_package_files(src, &manifest)?;
@@ -322,7 +357,10 @@ fn install_from_dir(src: &Path, addons: &Path) -> Result<AddonManifest, String> 
         let _ = fs::remove_dir_all(&staging);
         return Err(err);
     }
-    finish_install(&staging, addons, &manifest)?;
+    if let Err(err) = finish_install(&staging, addons, &manifest) {
+        let _ = fs::remove_dir_all(&staging);
+        return Err(err);
+    }
     Ok(manifest)
 }
 
@@ -512,6 +550,7 @@ pub struct AddonManager {
 impl AddonManager {
     pub fn new(data_dir: PathBuf) -> Self {
         let addons_dir = addons_dir(&data_dir);
+        cleanup_stale_staging(&addons_dir, STAGING_MAX_AGE);
         Self {
             data_dir,
             addons_dir,
@@ -943,6 +982,13 @@ pub fn cli_addon_list() -> Result<String, String> {
 /// Строка лога хаба: stderr аддонов и служебные сообщения.
 pub fn hub_log(message: &str) {
     let path = std::env::temp_dir().join("zapret-tools-hub.log");
+    if let Ok(meta) = fs::metadata(&path) {
+        if meta.len() > HUB_LOG_MAX_BYTES {
+            let rotated = std::env::temp_dir().join("zapret-tools-hub.log.1");
+            let _ = fs::remove_file(&rotated);
+            let _ = fs::rename(&path, &rotated);
+        }
+    }
     if let Ok(mut file) = fs::OpenOptions::new().create(true).append(true).open(&path) {
         let _ = writeln!(file, "{message}");
     }
@@ -1085,7 +1131,8 @@ pub async fn download_paid_addon(
     let result =
         tokio::task::spawn_blocking(move || install_manager.install_and_start(&app, &source))
             .await
-            .map_err(|e| e.to_string())?;
+            .map_err(|e| e.to_string())
+            .and_then(|installed| installed);
     let _ = fs::remove_file(&package);
     result
 }
@@ -1223,7 +1270,7 @@ async fn download_latest_addon_zip(id: &str) -> Result<PathBuf, String> {
     let href = find_release_zip_href(&html, owner, repo, tag, id)
         .ok_or_else(|| format!("В релизе {repo} нет zip-пакета аддона"))?;
     let download_url = format!("https://github.com{href}");
-    let package = client
+    let mut package = client
         .get(&download_url)
         .send()
         .await
@@ -1234,10 +1281,19 @@ async fn download_latest_addon_zip(id: &str) -> Result<PathBuf, String> {
             package.status()
         ));
     }
-    let bytes = package
-        .bytes()
+    let mut bytes: Vec<u8> = Vec::new();
+    let mut total: u64 = 0;
+    while let Some(chunk) = package
+        .chunk()
         .await
-        .map_err(|e| format!("Не удалось прочитать пакет: {e}"))?;
+        .map_err(|e| format!("Не удалось прочитать пакет: {e}"))?
+    {
+        total += chunk.len() as u64;
+        if total > MAX_DOWNLOAD_BYTES {
+            return Err("Пакет аддона больше 200 МБ".into());
+        }
+        bytes.extend_from_slice(&chunk);
+    }
     let stamp = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_nanos())
@@ -1274,7 +1330,8 @@ pub async fn install_free_addon(
         install_manager.install_and_start(&app_for_install, &source)
     })
     .await
-    .map_err(|e| e.to_string())?;
+    .map_err(|e| e.to_string())
+    .and_then(|installed| installed);
     let _ = fs::remove_file(&package);
     result?;
     manager.info(&id)
@@ -1309,7 +1366,8 @@ pub async fn update_addon(
         install_manager.install_and_start(&app_for_install, &source)
     })
     .await
-    .map_err(|e| e.to_string())?;
+    .map_err(|e| e.to_string())
+    .and_then(|installed| installed);
     let _ = fs::remove_file(&package);
     result?;
     manager.info(&id)
@@ -1470,6 +1528,19 @@ mod tests {
         let list = scan_addons(&addons, &[]);
         assert_eq!(list.len(), 1);
         assert_eq!(list[0].id, "zapret");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn stale_staging_dirs_are_removed() {
+        let root = temp_dir("staging");
+        let addons = root.join("addons");
+        fs::create_dir_all(addons.join(".staging-1-0/sub")).expect("staging");
+        fs::write(addons.join(".staging-1-0/file.bin"), b"x").expect("file");
+        fs::create_dir_all(addons.join("zapret")).expect("addon");
+        cleanup_stale_staging(&addons, Duration::ZERO);
+        assert!(!addons.join(".staging-1-0").exists());
+        assert!(addons.join("zapret").exists());
         let _ = fs::remove_dir_all(&root);
     }
 

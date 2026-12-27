@@ -3,9 +3,8 @@
 Единая точка входа для агентов и людей. Читай этот файл перед работой и **дописывай
 журнал в конце** после значимых правок (правила ведения — раздел 8).
 
-**Каждая правка — коммит и пуш.** Если проверки прошли, правка сразу идёт в `main`:
-один коммит на один смысл (`fix`/`feat`/`docs`/`chore`), затем `git push origin main`.
-Отдельная просьба пользователя для этого не нужна.
+**Коммиты и пуш.** Делай коммит и пуш только по явной просьбе пользователя.
+После разрешения разделяй изменения по смыслу и выполняй проверки перед пушем в `main`.
 
 **Перед пушем — все проверки CI.** Сначала `cargo fmt --check` и
 `cargo clippy --all-targets -- -D warnings` (из `src-tauri`), затем `cargo test --lib`.
@@ -52,6 +51,8 @@ Rust workspace + Tauri 2 у хаба, бэкенды аддонов — отде
 подставляет его в `TAURI_SIGNING_PRIVATE_KEY`. При ручном `npm run tauri build` без этой
 переменной сборка завершается кодом 1 на шаге подписи updater (`.exe` и NSIS при этом уже
 готовы). Сборка без подписи и без инсталлятора: `npm run build -- --no-bundle`.
+
+**Установка и перезапуск.** Не запускай `redeploy`, установщики, обновление или замену аддонов, остановку и перезапуск установленного хаба без явного разрешения пользователя на конкретное действие. Сборку и тесты выполняй без установки, если пользователь не попросил иначе. Флаг `-Yes` допустим только после такого разрешения.
 
 **Установленная копия.** `npm run redeploy` находит каталог установки по записи
 деинсталлятора (нестандартный путь вроде `E:\zapret\Zapret Tools` тоже), останавливает
@@ -428,7 +429,7 @@ HTML и CSS в `index.html`, скрипт — отдельный `app.js` (`<scr
 
 ## 6. Текущее состояние версии
 
-Версия **2.0.9** (хаб с аддонами; список коммитов ниже — история версий 1.3.x). Источник — `package.json`; `CHANGELOG.md` описывает состав версии.
+Версия **2.0.10** (хаб с аддонами; список коммитов ниже — история версий 1.3.x). Источник — `package.json`; `CHANGELOG.md` описывает состав версии.
 
 Закоммичено:
 
@@ -594,3 +595,6 @@ HTML и CSS в `index.html`, скрипт — отдельный `app.js` (`<scr
 | 2026-12-25 | 2.0.9 | Документы и CI: CI гоняет clippy по workspace и тесты сервера лицензий, `GUIDE.md` — установщик 2.0.9 и название аддона в статусе; `loadAddon` убирает стиль и разметку при ошибке загрузки; `CHANGELOG.md` — раздел «Не выпущено» | `.github/workflows/ci.yml`, `GUIDE.md`, `src/hub.js`, `CHANGELOG.md`, `AGENTS.md` | `node --check src/hub.js`, `node --test cloudflare/license-worker/test/worker.test.mjs` (5), `cargo fmt --all -- --check` |
 | 2026-12-25 | 2.0.9 | Отпечаток устройства кэшируется на процесс (`device_identity_cached`, `OnceLock`) — проверка лицензии и скачивание больше не запускают PowerShell каждый раз; брошенная резервная копия `.backup-<id>-<stamp>` без основной папки аддона восстанавливается при старте вместо удаления | `src-tauri/src/licenses.rs`, `src-tauri/src/addons.rs`, `CHANGELOG.md`, `AGENTS.md` | `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace --lib` (20) |
 | 2026-12-25 | 2.0.9 | В лог ошибок сети теперь пишется вся цепочка причин (`describe_request_error` в `post_json` и `download_package`): раньше было только «error sending request for url». Проверка на живом хабе: пересобран и установлен (`npm run redeploy`), на старте лицензия проверилась успешно (`checked_at` обновлён, `last_error` пуст), аддоны запущены; раньше в логе на каждом старте было «Сервер лицензий недоступен», консольный `license-check` при этом работал | `src-tauri/src/licenses.rs`, `AGENTS.md` | `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace --lib` (20), `npm run redeploy`, `license-check`, лог `zapret-tools-hub.log` |
+| 2026-12-24 | 2.0.9 | Переустановка хаба требует подтверждения в redeploy.ps1. Агентам запрещено запускать установку, перезапуск, коммит и push без явного разрешения пользователя. |
+| 2026-12-26 | 2.0.9 | Загрузка платного аддона с сервера лицензий читается кусками с пределом 200 МБ: `Content-Length` и сумма кусков проверяются до накопления тела в памяти (раньше `response.bytes()` скачивал ответ целиком, а предел проверялся после). Как у бесплатных аддонов с GitHub | `src-tauri/src/licenses.rs`, `CHANGELOG.md`, `AGENTS.md` | `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace --lib` (20) |
+| 2026-12-27 | 2.0.10 | Выпуск 2.0.10: загрузка платного аддона с сервера лицензий читается кусками с пределом 200 МБ, `redeploy.ps1` спрашивает подтверждение (`-Yes` — после явного разрешения), версии в `package.json`, `src-tauri/Cargo.toml`, `Cargo.lock`, README, GUIDE | `src-tauri/src/licenses.rs`, `scripts/redeploy.ps1`, `package.json`, `src-tauri/Cargo.toml`, `Cargo.lock`, `README.md`, `GUIDE.md`, `CHANGELOG.md`, `AGENTS.md` | `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace --lib` (20), `node --check src/hub-api.js`, `node --check src/hub.js`, релизный workflow на теге `Zapret-Tools-V2.0.10` |

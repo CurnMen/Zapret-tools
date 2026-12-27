@@ -4,14 +4,16 @@
 # install folder), so they survive the reinstall untouched.
 #
 # Usage:
-#   npm run redeploy
+#   npm run redeploy  # asks for confirmation
+#   npm run redeploy -- -Yes  # only after explicit user approval
 #   powershell -File scripts/redeploy.ps1 -NoLaunch
 #   powershell -File scripts/redeploy.ps1 -SkipBuild   # just reinstall last build
 
 param(
     [string]$InstallDir = '',
     [switch]$NoLaunch,
-    [switch]$SkipBuild
+    [switch]$SkipBuild,
+    [switch]$Yes
 )
 
 $ErrorActionPreference = 'Stop'
@@ -39,6 +41,16 @@ function Get-InstalledDir {
 
 if (-not $InstallDir) { $InstallDir = Get-InstalledDir }
 if (-not $InstallDir) { $InstallDir = Join-Path $env:LOCALAPPDATA 'Zapret Tools' }
+
+# Ask before stopping the running app or installing anything.
+if (-not $Yes) {
+    Write-Host "Redeploy will stop Zapret Tools and silently reinstall it in $InstallDir."
+    $answer = Read-Host 'Type REDEPLOY to continue'
+    if ($answer -cne 'REDEPLOY') {
+        Write-Host 'Redeploy cancelled.'
+        exit 1
+    }
+}
 
 # Updater signing key: lives in the repo but is gitignored. Without it
 # `tauri build` exits 1 after producing the bundles.

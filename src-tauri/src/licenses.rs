@@ -503,7 +503,7 @@ pub async fn download_package(data_dir: &Path, addon: &str) -> Result<PathBuf, S
     let device = device_identity_async().await?;
     let client = http_client_with_timeout(DOWNLOAD_TIMEOUT_SECS)?;
     let url = format!("{}/download", api.trim_end_matches('/'));
-    let response = client
+    let mut response = client
         .post(&url)
         .bearer_auth(config.token.trim())
         .json(&json!({ "addon": addon, "device": device }))
@@ -530,15 +530,27 @@ pub async fn download_package(data_dir: &Path, addon: &str) -> Result<PathBuf, S
         }
         return Err(text);
     }
-    let bytes = response
-        .bytes()
-        .await
-        .map_err(|e| format!("Не удалось скачать пакет аддона: {e}"))?;
+    // Предел размера проверяем по ходу чтения, а не после загрузки всего
+    // тела в память: иначе большой ответ сервера успел бы занять её целиком.
+    if response.content_length().unwrap_or(0) > MAX_PACKAGE_BYTES as u64 {
+        return Err("Пакет аддона больше 200 МБ".into());
+    }
+    let mut bytes: Vec<u8> = Vec::new();
+    let mut total: u64 = 0;
+    while let Some(chunk) = response.chunk().await.map_err(|e| {
+        format!(
+            "Не удалось скачать пакет аддона: {}",
+            describe_request_error(&e)
+        )
+    })? {
+        total += chunk.len() as u64;
+        if total > MAX_PACKAGE_BYTES as u64 {
+            return Err("Пакет аддона больше 200 МБ".into());
+        }
+        bytes.extend_from_slice(&chunk);
+    }
     if bytes.is_empty() {
         return Err("Сервер лицензий вернул пустой пакет".into());
-    }
-    if bytes.len() > MAX_PACKAGE_BYTES {
-        return Err("Пакет аддона больше 200 МБ".into());
     }
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
